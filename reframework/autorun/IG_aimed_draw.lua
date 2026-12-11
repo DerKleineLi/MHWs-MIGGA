@@ -13,15 +13,63 @@ a special draw action) report "not equal", so the game takes its own aim branch.
 -- config
 local CONFIG_FILENAME = "IGAimedDraw_settings.json"
 
+local LANGUAGE_CODES = { "auto", "en", "zh" }
+
+local texts = {
+    en = {
+        title = "Insect Glaive Aimed Draw",
+        enabled = "Enabled",
+        language_label = "Language",
+        lang_auto = "Auto (game)",
+    },
+    zh = {
+        title = "操虫棍瞄准拔刀 (Insect Glaive Aimed Draw)",
+        enabled = "启用",
+        language_label = "语言",
+        lang_auto = "跟随游戏",
+    },
+}
+
 local config = {
     enabled = true,
+    language = "auto",
 }
 
 do
     local saved = json.load_file(CONFIG_FILENAME)
-    if type(saved) == "table" and type(saved.enabled) == "boolean" then
-        config.enabled = saved.enabled
+    if type(saved) == "table" then
+        if type(saved.enabled) == "boolean" then config.enabled = saved.enabled end
+        if saved.language == "auto" or texts[saved.language] then config.language = saved.language end
     end
+end
+
+-- language: "auto" follows the game's text language
+local app_language_to_code = {}
+do
+    local names = { ENGLISH = "en", SIMPLELIFIED_CHINESE = "zh", TRANSITIONAL_CHINESE = "zh" }
+    local td = sdk.find_type_definition("app.LanguageDef.LANGUAGE_APP")
+    if td then
+        for _, field in ipairs(td:get_fields()) do
+            local code = names[field:get_name()]
+            if code and field:is_static() then
+                local ok, value = pcall(field.get_data, field, nil)
+                if ok and type(value) == "number" then app_language_to_code[value] = code end
+            end
+        end
+    end
+end
+
+local get_text_language_method = nil
+do
+    local td = sdk.find_type_definition("app.OptionUtil")
+    get_text_language_method = td and td:get_method("getTextLanguage()")
+end
+
+local function ui_language()
+    if config.language ~= "auto" then return texts[config.language] and config.language or "en" end
+    if not get_text_language_method then return "en" end
+    local ok, value = pcall(get_text_language_method.call, get_text_language_method, nil)
+    return ok and app_language_to_code[value] or "en"
 end
 
 -- special draw actions, resolved by class name from the hunter's action list
@@ -114,9 +162,18 @@ end)
 
 -- ui
 re.on_draw_ui(function()
-    if imgui.tree_node("Insect Glaive Aimed Draw") then
+    local t = texts[ui_language()]
+    -- "###" keeps the node's id (and its open state) when the language changes
+    if imgui.tree_node(t.title .. "###IGAimedDraw") then
         local changed
-        changed, config.enabled = imgui.checkbox("Enabled", config.enabled)
+        changed, config.enabled = imgui.checkbox(t.enabled .. "###IGAimedDrawEnabled", config.enabled)
+
+        local language_index = 1
+        for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
+        local new_index
+        changed, new_index = imgui.combo(t.language_label .. "###IGAimedDrawLanguage", language_index, { t.lang_auto, "English", "中文" })
+        if changed then config.language = LANGUAGE_CODES[new_index] end
+
         imgui.tree_pop()
     end
 end)
