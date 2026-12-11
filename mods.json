@@ -1,0 +1,22 @@
+{
+  "_comment": "Each mod in the repo = one Fluffy Mod Manager entry (Mods\\<fluffy>). 'files' are managed by Fluffy; 'presets' are copied to the game's data dir only if missing (use -Force to overwrite) and are never part of the Fluffy entry.",
+  "mods": [
+    { "id": "weapon_caching",   "fluffy": "Weapon_Caching",               "files": ["reframework/autorun/!weapon_caching.lua"] },
+    { "id": "everparry",        "fluffy": "EverParry",                    "files": ["reframework/autorun/EverParry.lua"],
+      "presets": ["reframework/data/EverParryPresets/IG_better_offset.json"] },
+    { "id": "hh_music",         "fluffy": "Hunting_Horn_Customize_Music", "files": ["reframework/autorun/HH_customize_music.lua"] },
+    { "id": "ig_aimed_draw",    "fluffy": "Insect_Glaive_aimed_draw",     "files": ["reframework/autorun/IG_aimed_draw.lua"] },
+    { "id": "ig_better_cancel", "fluffy": "Insect_Glaive_Better_Cancel",  "files": ["reframework/autorun/IG_better_cancel.lua"] },
+    { "id": "ig_better_stab",   "fluffy": "Insect_Glaive_Better_Stab",    "files": ["reframework/autorun/IG_better_stab.lua"] },
+    { "id": "ig_kinsect_slash", "fluffy": "Insect_Glaive_Kinsect_Slash",  "files": ["reframework/autorun/IG_kinsect_slash.lua"] },
+    { "id": "kinsect_dont_come_back", "fluffy": "Kinsect_dont_come_back", "files": ["reframework/autorun/Kinsect_dont_come_back.lua"] },
+    { "id": "kinsect_smart_extracts", "fluffy": "Kinsect_Smart_Extracts", "files": ["reframework/autorun/Kinsect_smart_extracts.lua"] },
+    { "id": "mv_manager",       "fluffy": "motion_value_manager",         "files": ["reframework/autorun/MV_manager.lua"],
+      "presets": ["reframework/data/MVManagerPresets/GS_parry_dmg_fix.json", "reframework/data/MVManagerPresets/IG_kinsect_slash.json", "reframework/data/MVManagerPresets/IG_right_double_stab.json"] },
+    { "id": "no_keylag",        "fluffy": "No_KeyLag",                    "files": ["reframework/autorun/No_KeyLag.lua"] },
+    { "id": "omnimove",         "fluffy": "OmniMove",                     "files": ["reframework/autorun/OmniMove.lua"],
+      "presets": ["reframework/data/OmniMovePresets/HBG_recoil.json", "reframework/data/OmniMovePresets/IG_focus_strike.json", "reframework/data/OmniMovePresets/IG_move_slash.json"] },
+    { "id": "pandora",          "fluffy": "Pandora",                      "files": ["reframework/autorun/pandora.lua"],
+      "presets": ["reframework/data/PandoraPresets/dark_arts.json", "reframework/data/PandoraPresets/shoot_buffs.json"] }
+  ]
+}

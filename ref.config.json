@@ -1,0 +1,15 @@
+{
+  "default_game": "main",
+  "games": {
+    "main": {
+      "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\MonsterHunterWilds",
+      "fluffy": "C:\\Games\\Fluffy Manager\\Games\\MonsterHunterWilds",
+      "steam_appid": "2246340"
+    },
+    "beta": {
+      "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\MonsterHunterWildsBetatest",
+      "fluffy": null,
+      "steam_appid": "3065170"
+    }
+  }
+}
