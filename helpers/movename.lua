@@ -1,0 +1,152 @@
+-- movename: official move names (the game's action guide texts) of action classes
+-- requires:
+
+-- The action guide (VariousDataManager._Setting._ActionGuideSetting) names every move of a
+-- weapon: _ActionGuideName_WpNN / _ActionGuideName_Common hold { _Action = guide id enum,
+-- _ActionName = message Guid }. Guide ids are named after the action classes
+-- (WP10_BATON_V_SLASH_SUPER ~ app.Wp10Action.cBatonVSlashSuper), so a class finds its name by:
+--   1. the same words           cBatonVSlashSuper     -> BATON_V_SLASH_SUPER
+--   2. the same words reordered cAimAttackAir         -> AIR_AIM_ATTACK
+--   3. a guide name it starts with (the longest)      cAimAttackHit -> AIM_ATTACK
+--   4. a guide name starting with it (the shortest)   cBatonMoveAttack -> BATON_MOVE_ATTACK_ONE
+--   5. 3 or 4 with its last words dropped              cSelfJumpNoCombo -> SELF_JUMP
+-- Digits count as words (cBatonMoveAttack2 -> BATON_MOVE_ATTACK_TWO).
+-- Classes with no guide entry (idle, damage, ...) or an empty text give nil.
+
+local message_get, message_get_in = nil, nil
+do
+    local td = sdk.find_type_definition("via.gui.message")
+    message_get = td and td:get_method("get(System.Guid)")
+    message_get_in = td and td:get_method("get(System.Guid, via.Language)")
+end
+
+-- UI language code -> via.Language (zh = Simplified Chinese unless the game shows Traditional)
+local VIA_LANGUAGE = { jp = 0, en = 1, fr = 2, zh = 13 }
+
+local DIGIT_WORDS = { ["1"] = "one", ["2"] = "two", ["3"] = "three", ["4"] = "four", ["5"] = "five" }
+local function word(w)
+    w = w:lower()
+    return DIGIT_WORDS[w] or w
+end
+
+local guides = {} -- "Wp10" / "Common" -> { exact = {key -> guid}, sorted = {key -> guid}, keys = {...} } or false
+local found = {}  -- class full name -> guid or false
+
+local function sorted_key(words)
+    local copy = {}
+    for i, w in ipairs(words) do copy[i] = w end
+    table.sort(copy)
+    return table.concat(copy)
+end
+
+-- the guide of a part, false if the game has none, nil while the game data is not loaded yet
+local function load_guide(part)
+    if guides[part] ~= nil then return guides[part] end
+    local manager = sdk.get_managed_singleton("app.VariousDataManager")
+    local setting = manager and manager:get_field("_Setting")
+    setting = setting and setting:get_field("_ActionGuideSetting")
+    if not setting then return nil end
+    guides[part] = false
+    local ok, data = pcall(setting.get_field, setting, "_ActionGuideName_" .. part)
+    local values = ok and data and data:call("get_Values")
+    if not values or values:get_size() == 0 then return false end
+
+    local id_names = {}
+    local enum_type = values:get_element(0):get_type_definition():get_field("_Action"):get_type()
+    for _, field in ipairs(enum_type:get_fields()) do
+        if field:is_static() then
+            local okv, value = pcall(field.get_data, field, nil)
+            if okv and type(value) == "number" then id_names[value] = field:get_name() end
+        end
+    end
+
+    local guide = { exact = {}, sorted = {}, keys = {} }
+    for i = 0, values:get_size() - 1 do
+        local entry = values:get_element(i)
+        local name = entry and id_names[entry:get_field("_Action")]
+        if name then
+            local words = {}
+            for w in name:gsub("^WP%d+_", ""):gsub("^COMMON_", ""):gmatch("[^_]+") do words[#words + 1] = word(w) end
+            local key = table.concat(words)
+            local guid = entry:get_field("_ActionName")
+            if guide.exact[key] == nil then
+                guide.exact[key] = guid
+                guide.keys[#guide.keys + 1] = key
+            end
+            local skey = sorted_key(words)
+            if guide.sorted[skey] == nil then guide.sorted[skey] = guid end
+        end
+    end
+    guides[part] = guide
+    return guide
+end
+
+local function match(guide, key, words)
+    if guide.exact[key] then return guide.exact[key] end
+    local guid = guide.sorted[sorted_key(words)]
+    if guid then return guid end
+    local best, best_len = nil, 3
+    for _, k in ipairs(guide.keys) do
+        if #k > best_len and key:sub(1, #k) == k then best, best_len = guide.exact[k], #k end
+    end
+    if best then return best end
+    local function starting_with(k0)
+        local found_guid, found_len = nil, math.huge
+        for _, k in ipairs(guide.keys) do
+            if #k < found_len and k:sub(1, #k0) == k0 then found_guid, found_len = guide.exact[k], #k end
+        end
+        return found_guid
+    end
+    best = starting_with(key)
+    if best then return best end
+    for n = #words - 1, 2, -1 do
+        local shorter = table.concat(words, "", 1, n)
+        best = guide.exact[shorter] or starting_with(shorter)
+        if best then return best end
+    end
+    return nil
+end
+
+-- code: UI language code ("en", "zh", ...), nil = the game's text language
+local function text_of(guid, code)
+    if not guid or not message_get then return nil end
+    local ok, text
+    local language = code and VIA_LANGUAGE[code]
+    if language and message_get_in and not (H.game_language and H.game_language() == code) then
+        ok, text = pcall(message_get_in.call, message_get_in, nil, guid, language)
+    else
+        ok, text = pcall(message_get.call, message_get, nil, guid)
+    end
+    if ok and type(text) == "string" and text ~= "" then return text end
+    return nil
+end
+
+-- official move name of an action class ("app.Wp10Action.cBatonVSlashSuper" -> "强化袈裟斩"),
+-- nil when the game has none. code: UI language ("en", "zh", "jp", "fr"), nil = the game's text
+-- language; the game's own text is used when it matches (so zh keeps Traditional Chinese)
+function H.move_name(class_name, code)
+    if not class_name then return nil end
+    local guid = found[class_name]
+    if guid == nil then
+        guid = false
+        local loaded = true
+        local namespace, short = class_name:match("^app%.(%w+)%.c(%w+)$")
+        if short then
+            local words = {}
+            for w in short:gmatch("[%u%d]%l*") do words[#words + 1] = word(w) end
+            local key = table.concat(words)
+            local parts = {}
+            local wp = namespace:match("^(Wp%d+)Action$")
+            if wp then parts[#parts + 1] = wp end
+            parts[#parts + 1] = "Common"
+            for _, part in ipairs(parts) do
+                local guide = load_guide(part)
+                if guide == nil then loaded = false end
+                local g = guide and match(guide, key, words)
+                if g and text_of(g) then guid = g break end
+            end
+        end
+        if guid or loaded then found[class_name] = guid end
+    end
+    return guid and text_of(guid, code) or nil
+end
