@@ -1,41 +1,112 @@
--- config
-local function merge_tables(t1, t2)
-    for k, v in pairs(t2) do
-        if type(v) == "table" and type(t1[k] or false) == "table" then
-            merge_tables(t1[k], v)
-        else
-            t1[k] = v
-        end
-    end
-end
+--[[
+Insect Glaive Aimed Draw
+Aim the kinsect towards the center of the screen when drawing the weapon with R2.
 
-local saved_config = json.load_file("IGAimedDraw_settings.json") or {}
+How it works:
+app.Wp10SubAction.cInsectAttack.doEnter() sends the kinsect to the aim point unless the
+current base action is a special draw (cWpSpOn / cWpMoveSpOn); in that case it sends it
+straight ahead. The game decides this with two ACTION_ID != comparisons. While the master
+hunter's doEnter runs, this mod makes exactly those comparisons (same thread, one side being
+a special draw action) report "not equal", so the game takes its own aim branch.
+--]]
+
+-- config
+local CONFIG_FILENAME = "IGAimedDraw_settings.json"
 
 local config = {
     enabled = true,
 }
 
-merge_tables(config, saved_config)
+do
+    local saved = json.load_file(CONFIG_FILENAME)
+    if type(saved) == "table" and type(saved.enabled) == "boolean" then
+        config.enabled = saved.enabled
+    end
+end
+
+-- special draw actions, resolved by class name from the hunter's action list
+local SPECIAL_DRAW_CLASSES = { cWpSpOn = true, cWpMoveSpOn = true }
+
+local special_draw_ids = nil      -- set of "category:index"
+local special_draw_list_addr = nil -- action list the ids were resolved from
+local warned_missing = false
+
+local function resolve_special_draw_ids(hunter)
+    local controller = hunter:get_BaseActionController()
+    if not controller then return nil end
+    local list = controller:get_field("_ActionList")
+    if not list then return nil end
+
+    local addr = list:get_address()
+    if special_draw_ids and special_draw_list_addr == addr then return special_draw_ids end
+
+    local ids, found = {}, 0
+    for category = 0, list:call("get_Count") - 1 do
+        local actions = list:call("get_Item", category)
+        if actions then
+            for index = 0, actions:get_size() - 1 do
+                local action = actions:get_element(index)
+                if action and SPECIAL_DRAW_CLASSES[action:get_type_definition():get_name()] then
+                    ids[category .. ":" .. index] = true
+                    found = found + 1
+                end
+            end
+        end
+    end
+
+    if found == 0 then
+        if not warned_missing then
+            log.warn("[IG Aimed Draw] special draw actions not found; the mod does nothing.")
+            warned_missing = true
+        end
+        return nil
+    end
+    special_draw_ids = ids
+    special_draw_list_addr = addr
+    return ids
+end
 
 -- core
-local in_doEnter = false
+local enter_thread = nil -- thread id while the master hunter's cInsectAttack.doEnter runs
+
 sdk.hook(sdk.find_type_definition("app.Wp10SubAction.cInsectAttack"):get_method("doEnter()"),
 function(args)
+    if not config.enabled then return end
     local this = sdk.to_managed_object(args[2])
     if not this then return end
-    local this_hunter = this:get_Chara()
-    if not this_hunter then return end
-    if not (this_hunter:get_IsMaster() and this_hunter:get_IsUserControl()) then return end
-    
-    in_doEnter = true
+    local hunter = this:get_Chara()
+    if not hunter then return end
+    if not (hunter:get_IsMaster() and hunter:get_IsUserControl()) then return end
+
+    local ok, ids = pcall(resolve_special_draw_ids, hunter)
+    if ok and ids then
+        enter_thread = thread.get_id()
+    end
 end, function(retval)
-    in_doEnter = false
+    if enter_thread == thread.get_id() then
+        enter_thread = nil
+    end
     return retval
 end)
 
-sdk.hook(sdk.find_type_definition("ace.ACTION_ID"):get_method("op_Inequality(ace.ACTION_ID, ace.ACTION_ID)"), nil,
-function(retval)
-    if in_doEnter and config.enabled then
+local function is_special_draw(ptr)
+    local ok, id = pcall(sdk.to_valuetype, ptr, "ace.ACTION_ID")
+    if not ok or not id then return false end
+    return special_draw_ids[id:get_field("_Category") .. ":" .. id:get_field("_Index")] == true
+end
+
+-- static method: args[1] is the thread context, args[2] / args[3] are the operands
+sdk.hook(sdk.find_type_definition("ace.ACTION_ID"):get_method("op_Inequality(ace.ACTION_ID, ace.ACTION_ID)"),
+function(args)
+    if enter_thread == nil or enter_thread ~= thread.get_id() then return end
+    if is_special_draw(args[2]) or is_special_draw(args[3]) then
+        thread.get_hook_storage().force_not_equal = true
+    end
+end, function(retval)
+    if enter_thread == nil then return retval end
+    local storage = thread.get_hook_storage()
+    if storage and storage.force_not_equal then
+        storage.force_not_equal = nil
         return sdk.to_ptr(true)
     end
     return retval
@@ -43,17 +114,13 @@ end)
 
 -- ui
 re.on_draw_ui(function()
-    local changed, any_changed = false, false
-
     if imgui.tree_node("Insect Glaive Aimed Draw") then
+        local changed
         changed, config.enabled = imgui.checkbox("Enabled", config.enabled)
-
         imgui.tree_pop()
     end
 end)
 
-re.on_config_save(
-    function()
-        json.dump_file("IGAimedDraw_settings.json", config)
-    end
-)
+re.on_config_save(function()
+    json.dump_file(CONFIG_FILENAME, config)
+end)
