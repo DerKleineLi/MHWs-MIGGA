@@ -359,6 +359,7 @@ end, function(retval)
         local wp_type = get_wp_type()
         local current_prefab = get_prefab(wp_type)
         effect:requestSetDataContainer(current_prefab, 0, wp_type)
+        effect:lateUpdate()
         should_restore_effect = false
     end
     -- if should_skip_attack then
