@@ -342,6 +342,7 @@ local texts = {
         title = "Kinsect, Don't Come Back!",
         language_label = "Language",
         lang_auto = "Auto (game)",
+        enabled = "Enabled",
         item_button_recall = "Recall kinsect with the item button",
         item_button_hint = "Kinsect out: press once to only recall it, twice to recall and use the item",
         colab_type = "When the kinsect joins colab attacks",
@@ -367,6 +368,7 @@ local texts = {
         title = "猎虫别回来 (Kinsect, Don't Come Back!)",
         language_label = "语言",
         lang_auto = "跟随游戏",
+        enabled = "启用",
         item_button_recall = "道具键召回猎虫",
         item_button_hint = "猎虫在外时：按一下只召回猎虫，按两下召回并使用道具",
         colab_type = "猎虫共斗时机",
@@ -399,6 +401,7 @@ local function default_group()
 end
 
 local config = {
+    enabled = true,
     auto_back_time = 200.0,
     is_tripple_up = default_group(),
     not_tripple_up = default_group(),
@@ -414,6 +417,7 @@ end
 do
     local saved = json.load_file(CONFIG_FILENAME)
     if type(saved) == "table" then
+        if type(saved.enabled) == "boolean" then config.enabled = saved.enabled end
         if type(saved.auto_back_time) == "number" then
             config.auto_back_time = math.max(0, math.min(200, saved.auto_back_time))
         end
@@ -478,11 +482,17 @@ end
 
 -- --- Auto back time ---
 
+-- the game's own value, kept to put back when the mod is turned off
+local original_auto_back_time = nil
+
 local function apply_auto_back_time(insect)
     local param = insect:get_field("_ActionParam")
     if not param then return end
-    local target = config.auto_back_time >= AUTO_BACK_DISABLED_AT and AUTO_BACK_NEVER or config.auto_back_time
     local current = param:get_field("_InsectAutoBackTime")
+    if original_auto_back_time == nil and type(current) == "number" then original_auto_back_time = current end
+    local target = config.auto_back_time >= AUTO_BACK_DISABLED_AT and AUTO_BACK_NEVER or config.auto_back_time
+    if not config.enabled then target = original_auto_back_time end
+    if target == nil then return end
     if type(current) ~= "number" or math.abs(current - target) > 1e-4 then
         param:set_field("_InsectAutoBackTime", target)
     end
@@ -574,7 +584,7 @@ end
 
 sdk.hook(sdk.find_type_definition("app.Wp10Insect"):get_method("requestChangeAction(ace.ACTION_ID, System.Boolean)"),
 function(args)
-    if forcing_request then return end
+    if forcing_request or not config.enabled then return end
     local insect = sdk.to_managed_object(args[2])
     if not insect or not is_master(insect:get_Hunter()) then return end
 
@@ -631,7 +641,7 @@ end)
 -- not sheathed. Presses while it flies back work as usual.
 
 H.on_commands(function()
-    if config.item_button_recall == 1 then return end
+    if not config.enabled or config.item_button_recall == 1 then return end
     local item_commands = H.find_commands("1Trigger", ITEM_BUTTON)
     local pressed = false
     for _, cmd in ipairs(item_commands) do
@@ -659,7 +669,7 @@ end)
 
 sdk.hook(sdk.find_type_definition("app.Wp10Action.cWp10BatonAttackBase"):get_method("get_EnableInsectFightTogether()"),
 function(args)
-    if config.colab_type == 1 then return end
+    if not config.enabled or config.colab_type == 1 then return end
     local this = sdk.to_managed_object(args[2])
     if this and is_master(this:get_Chara()) then
         thread.get_hook_storage().master = true
@@ -719,10 +729,18 @@ re.on_draw_ui(function()
     local t = texts[H.ui_language(config.language, texts)]
     if not imgui.tree_node(t.title .. "###KDCBMain") then return end
 
+    local changed
+    changed, config.enabled = imgui.checkbox(t.enabled .. "##KDCBenabled", config.enabled)
+    if changed then
+        local insect = H.master_insect()
+        if insect then pcall(apply_auto_back_time, insect) end
+    end
+
     local language_names = { t.lang_auto, "English", "中文" }
     local language_index = 1
     for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
-    local changed, new_index = draw_combo(t.language_label, "language", language_index, language_names)
+    local new_index
+    changed, new_index = draw_combo(t.language_label, "language", language_index, language_names)
     if changed then config.language = LANGUAGE_CODES[new_index] end
 
     changed, config.item_button_recall = draw_combo(t.item_button_recall, "recall", config.item_button_recall, option_names(recall_types, t.recall))

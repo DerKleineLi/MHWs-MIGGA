@@ -451,6 +451,7 @@ end
 local CONFIG_FILENAME = "IG_better_stab.json"
 local LANGUAGE_CODES = { "auto", "en", "zh" }
 local OPTION_KEYS = {
+    "enabled",
     "charge_stab_double_stab",
     "combo1_no_charge",
     "combo2_charge_stab",
@@ -463,6 +464,7 @@ local texts = {
         title = "Insect Glaive Better Stab",
         language_label = "Language",
         lang_auto = "Auto (game)",
+        enabled = "Enabled",
         charge_stab_double_stab = "Charge Stab -> Charge Double Stab",
         combo1_no_charge = "Combo 1 Charge Stab -> Left Double Stab",
         combo2_charge_stab = "Combo 2 Double Stab -> Charge Stab",
@@ -474,6 +476,7 @@ local texts = {
         title = "操虫棍突刺优化 (Insect Glaive Better Stab)",
         language_label = "语言",
         lang_auto = "跟随游戏",
+        enabled = "启用",
         charge_stab_double_stab = "前冲攻击 -> 前冲二段攻击",
         combo1_no_charge = "连段1前冲攻击 -> 左侧二连",
         combo2_charge_stab = "连段2前攻击 -> 前冲攻击",
@@ -484,6 +487,7 @@ local texts = {
 }
 
 local config = {
+    enabled = true,
     charge_stab_double_stab = true,
     combo1_no_charge = false,
     combo2_charge_stab = false,
@@ -709,7 +713,7 @@ local triangle_back_forward = false
 local last_action = nil
 
 H.on_commands(function()
-    if not config.hotkey_left_double_stab or triangle_back_forward then return end
+    if not config.enabled or not config.hotkey_left_double_stab or triangle_back_forward then return end
     for _, cmd in ipairs(H.find_commands("1Trigger", TRIANGLE_BUTTON)) do
         if H.command("normal", cmd) then
             local section = H.command_section(cmd)
@@ -731,7 +735,7 @@ re.on_application_entry("UpdateMotionFrame", function()
         last_action = action
         triangle_back_forward = false
     end
-    if config.hotkey_left_double_stab and hunter:get_WeaponType() == 10 then hotkey_maintainer() end
+    if config.enabled and config.hotkey_left_double_stab and hunter:get_WeaponType() == 10 then hotkey_maintainer() end
 end)
 
 -- --- Motions ---
@@ -805,6 +809,7 @@ end
 -- baton attacks other than the move attacks (whose doEnter calls this one, handled below)
 sdk.hook(sdk.find_type_definition("app.Wp10Action.cWp10BatonAttackBase"):get_method("doEnter()"),
 function(args)
+    if not config.enabled then return end
     local action = master_action(args[2])
     if not action then return end
     local name = action:get_type_definition():get_full_name()
@@ -832,6 +837,7 @@ end)
 -- move attacks: combo 1 (cBatonMoveAttack) and combo 2 (cBatonMoveAttack2)
 sdk.hook(sdk.find_type_definition(MOVE_ATTACK):get_method("doEnter()"),
 function(args)
+    if not config.enabled then return end
     local action = master_action(args[2])
     if not action then return end
     local storage = thread.get_hook_storage()
@@ -877,6 +883,7 @@ re.on_draw_ui(function()
     -- "###" keeps the node's id (and its open state) when the language changes
     if imgui.tree_node(t.title .. "###IGBetterStab") then
         local changed
+        changed, config.enabled = imgui.checkbox(t.enabled .. "###IGBSEnabled", config.enabled)
         local language_index = 1
         for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
         local new_index

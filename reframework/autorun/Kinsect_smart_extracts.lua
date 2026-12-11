@@ -12,7 +12,7 @@ What the mod does:
 - After setExtraStock, rewrites the stock from (old stock + new color): when it overflows,
   drop the oldest duplicate color first (red, white, orange), then the oldest green, then the
   oldest extract.
-- Optionally replaces green with another color, or ignores green.
+- Optionally replaces green with another color, or ignores green (works with smart extracts off).
 --]]
 
 local CONFIG_FILENAME = "kinsect_smart_extracts.json"
@@ -54,7 +54,8 @@ local LANGUAGE_CODES = { "auto", "en", "zh" }
 local texts = {
     en = {
         title = "Kinsect Smart Extracts",
-        enabled = "Smart extracts",
+        enabled = "Enabled",
+        smart = "Smart extracts",
         replace_green = "Replace green with",
         replace = { [-1] = "Nothing (ignore green)", [0] = "Red", [1] = "White", [2] = "Orange", [3] = "Green (unchanged)" },
         language_label = "Language",
@@ -62,7 +63,8 @@ local texts = {
     },
     zh = {
         title = "猎虫智能点灯 (Kinsect Smart Extracts)",
-        enabled = "智能点灯",
+        enabled = "启用",
+        smart = "智能点灯",
         replace_green = "绿灯替换为",
         replace = { [-1] = "禁用绿灯", [0] = "红灯", [1] = "白灯", [2] = "橙灯", [3] = "绿灯（不替换）" },
         language_label = "语言",
@@ -74,6 +76,7 @@ local texts = {
 
 local config = {
     enabled = true,
+    smart = true,
     replace_green = 3,
     language = "auto",
 }
@@ -81,7 +84,12 @@ local config = {
 do
     local saved = json.load_file(CONFIG_FILENAME)
     if type(saved) == "table" then
-        if type(saved.enabled) == "boolean" then config.enabled = saved.enabled end
+        if type(saved.smart) == "boolean" then
+            config.smart = saved.smart
+            if type(saved.enabled) == "boolean" then config.enabled = saved.enabled end
+        elseif type(saved.enabled) == "boolean" then
+            config.smart = saved.enabled -- older versions: "enabled" was the smart extracts option
+        end
         if saved.replace_green == -1 or REPLACE_COLOR[saved.replace_green] ~= nil then
             config.replace_green = saved.replace_green
         end
@@ -160,7 +168,7 @@ end
 
 sdk.hook(sdk.find_type_definition("app.Wp10Insect"):get_method("setExtraStock(app.Wp10Def.EXTRACT_TYPE, via.vec3)"),
 function(args)
-    if not resolved then return end
+    if not resolved or not config.enabled then return end
     local insect = sdk.to_managed_object(args[2])
     local hunter = insect and insect:get_Hunter()
     if not (hunter and hunter:get_IsMaster()) then return end
@@ -175,9 +183,9 @@ function(args)
             args[3] = sdk.to_ptr(color)
         end
     end
-    if not (ignore or config.enabled) then return end
+    if not (ignore or config.smart) then return end
 
-    if config.enabled then
+    if config.smart then
         -- let later hits of a multi-hit action count; the game turns the flag on again each frame
         insect:offInsectActionFlag(MULTI_HIT_ACTION)
     end
@@ -189,6 +197,7 @@ function(args)
     storage.old = old
     storage.color = color
     storage.ignore = ignore
+    storage.smart = config.smart
 end, function(retval)
     local storage = thread.get_hook_storage()
     local insect = storage and storage.insect
@@ -204,6 +213,7 @@ end, function(retval)
         write_stock(array, storage.old) -- green is ignored: keep the stock as it was
         return retval
     end
+    if not storage.smart then return retval end
 
     local capacity = insect:get_field("_ExtraStockNum")
     if type(capacity) ~= "number" then return retval end
@@ -225,6 +235,8 @@ re.on_draw_ui(function()
     for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
     changed, new_index = imgui.combo(t.language_label .. "###KSELanguage", language_index, { t.lang_auto, "English", "中文" })
     if changed then config.language = LANGUAGE_CODES[new_index] end
+
+    changed, config.smart = imgui.checkbox(t.smart .. "###KSESmart", config.smart)
 
     local names, index = {}, 1
     for i, value in ipairs(REPLACE_OPTIONS) do
