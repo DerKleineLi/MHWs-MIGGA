@@ -53,12 +53,17 @@ function H.stop_motions()
     current = nil
 end
 
+local SETTLE_UPDATES = 5 -- updates to wait for a step's motion to show up
+
 local function start_step(seq)
     local step = seq.steps[seq.step]
     if step.start ~= nil then
         H.change_motion(step.bank or seq.bank, step.id, step.start, step.interp, step.mode, step.curve)
-        seq.just_changed = true
     end
+    -- the layer may report the old motion for an update or two (after a change, or when called
+    -- from an action's doEnter before the action's own motion is applied)
+    seq.seen = false
+    seq.settle = 0
 end
 
 function H.play_motions(steps, opts)
@@ -67,7 +72,7 @@ function H.play_motions(steps, opts)
     H.stop_motions()
     local bank = opts.bank or H.get_motion()
     local seq = { steps = steps, step = 1, bank = bank, active = true,
-        after_action = opts.after_action, waited = 0, just_changed = false }
+        after_action = opts.after_action, waited = 0, seen = false, settle = 0 }
     current = seq
     if not seq.after_action then start_step(seq) end
     return seq
@@ -90,12 +95,14 @@ re.on_application_entry("UpdateMotionFrame", function()
     if not bank then return end
     local step = seq.steps[seq.step]
     if bank ~= (step.bank or seq.bank) or id ~= step.id then
-        -- right after a change the layer can still report the old motion for an update
-        if seq.just_changed then seq.just_changed = false return end
-        H.stop_motions()
+        if not seq.seen and seq.settle < SETTLE_UPDATES then
+            seq.settle = seq.settle + 1
+            return
+        end
+        H.stop_motions() -- another motion took over
         return
     end
-    seq.just_changed = false
+    seq.seen = true
 
     if step.to_frame and frame >= step.to_frame then
         if seq.step == #seq.steps then H.stop_motions() return end

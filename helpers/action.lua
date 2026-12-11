@@ -62,6 +62,15 @@ function H.find_action(name, layer, nth)
     return id[1], id[2]
 end
 
+-- the action object (e.g. app.Wp10Action.cBatonMoveAttack) for reading its data
+function H.action_object(category, index, layer)
+    local hunter = H.master_hunter()
+    local list = hunter and controller(hunter, layer):get_field("_ActionList")
+    local actions = list and category < list:call("get_Count") and list:call("get_Item", category)
+    if not actions or index >= actions:get_size() then return nil end
+    return actions:get_element(index)
+end
+
 -- action: class name or {category, index} -> category, index
 function H.resolve_action(action, layer)
     if type(action) == "string" then return H.find_action(action, layer) end
