@@ -200,6 +200,7 @@ local function hook(signature, pre)
             index = question:get_field("_CancelIndex"),
             pre = pre,
             layer = layer,
+            weapon = question:get_field("_MotionSequenceID") == 1,
             target = target_name(call.hunter, layer, question:get_field("_ActionID")),
             allowed = (sdk.to_int64(retval) & 1) == 1,
         }
@@ -785,7 +786,8 @@ local function move_rule()
 end
 
 H.on_cancel(function(q)
-    if not active then return nil end
+    -- the flags are Wp10Cancel numbers: leave common-track questions (sheathed, items) alone
+    if not active or not q.weapon then return nil end
     if q.pre and force_pre then return true end
     if not q.pre and force_cancel then return true end
     if q.index == F.Move and config.move and not q.pre then return move_rule() end
