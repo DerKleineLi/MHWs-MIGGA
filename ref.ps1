@@ -53,8 +53,9 @@ $Utf8 = New-Object System.Text.UTF8Encoding($false)
 function Write-Color($text, $color) { Write-Host $text -ForegroundColor $color }
 
 function Get-GameProcess {
-    $exe = Join-Path $GameDir "MonsterHunterWilds.exe"
-    Get-Process MonsterHunterWilds -ErrorAction SilentlyContinue | Where-Object {
+    $exeName = if ($GameCfg.exe) { $GameCfg.exe } else { "MonsterHunterWilds" }
+    $exe = Join-Path $GameDir "$exeName.exe"
+    Get-Process $exeName -ErrorAction SilentlyContinue | Where-Object {
         try { $_.Path -eq $exe } catch { $false }
     } | Select-Object -First 1
 }

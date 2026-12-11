@@ -10,6 +10,12 @@
       "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\MonsterHunterWildsBetatest",
       "fluffy": null,
       "steam_appid": "3065170"
+    },
+    "dmc5": {
+      "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Devil May Cry 5",
+      "fluffy": null,
+      "steam_appid": "601150",
+      "exe": "DevilMayCry5"
     }
   }
 }
