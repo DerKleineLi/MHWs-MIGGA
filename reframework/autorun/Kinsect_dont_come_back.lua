@@ -71,7 +71,7 @@ local texts = {
         },
     },
     zh = {
-        title = "Kinsect, Don't Come Back!",
+        title = "猎虫别回来 (Kinsect, Don't Come Back!)",
         language_label = "语言",
         lang_auto = "跟随游戏",
         item_button_recall = "道具键召回猎虫",
@@ -506,7 +506,7 @@ local GROUP_ROWS = {
 }
 
 local function draw_group(t, group)
-    if not imgui.tree_node(t[group] .. "##KDCB" .. group) then return end
+    if not imgui.tree_node(t[group] .. "###KDCB" .. group) then return end
     local names = option_names(speed_types, t.speed)
     for _, situation in ipairs(GROUP_ROWS[group]) do
         local _, value = draw_combo(t[situation], group .. situation, config[group][situation], names)
@@ -517,7 +517,7 @@ end
 
 re.on_draw_ui(function()
     local t = texts[ui_language()]
-    if not imgui.tree_node(t.title) then return end
+    if not imgui.tree_node(t.title .. "###KDCBMain") then return end
 
     local language_names = { t.lang_auto, "English", "中文" }
     local language_index = 1
