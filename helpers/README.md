@@ -34,11 +34,28 @@ Line endings of the mod file are kept.
 | `command` | core | `H.on_commands(fn)`, `H.command(kind, cmd)`, `H.set_command(kind, cmd, on)`, `H.find_commands(checker, button)`, `H.command_section(cmd)`, `H.command_accepted(cmd)` |
 | `insect` | core | `H.master_insect()`, `H.insect_action()`, `H.insect_action_name(c, i)`, `H.find_insect_action(class)`, `H.change_insect_action(class)` |
 | `lang` | core | `H.game_language()`, `H.ui_language(setting, texts)` |
+| `cancel` | core | `H.on_cancel(fn)`, `H.cancel_open(flag, pre)`, `H.cancel_flags(track_type)` |
 
 An action `a` is a class full name (`"app.Wp10Action.cBatonVSlash"`) or `{category, index}`.
 Everything works on the master hunter (the local player).
 
 ## Recipes
+
+Open a cancel window (answer the action table's cancel checks):
+
+```lua
+local F = H.cancel_flags("app.motion_track.Wp10Cancel") -- { Dodge = 3, JUMP = 25, ... }
+H.on_cancel(function(q)
+    -- jump whenever a ground combo attack could follow
+    if q.index == F.JUMP then
+        return H.cancel_open(F.JUMP, q.pre) or H.cancel_open(F.ATTACK_00_COMBO, q.pre)
+    end
+end)
+```
+
+`q.target` names the target action (nil for a check that gates a group of branches), so a rule
+can also open one action only. Only branches the current action's table reaches are asked
+about; for the others the table has to run (see IG_better_cancel.lua).
 
 Change where a branch goes (detect + change action):
 
