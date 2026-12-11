@@ -63,8 +63,8 @@ local texts = {
     zh = {
         title = "猎虫智能点灯 (Kinsect Smart Extracts)",
         enabled = "智能点灯",
-        replace_green = "绿色精华替换为",
-        replace = { [-1] = "无（忽略绿色）", [0] = "红色", [1] = "白色", [2] = "橙色", [3] = "绿色（不变）" },
+        replace_green = "绿灯替换为",
+        replace = { [-1] = "禁用绿灯", [0] = "红灯", [1] = "白灯", [2] = "橙灯", [3] = "绿灯（不替换）" },
         language_label = "语言",
         lang_auto = "跟随游戏",
     },

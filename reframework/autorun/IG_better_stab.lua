@@ -474,12 +474,12 @@ local texts = {
         title = "操虫棍突刺优化 (Insect Glaive Better Stab)",
         language_label = "语言",
         lang_auto = "跟随游戏",
-        charge_stab_double_stab = "冲锋刺 -> 冲锋双刺",
-        combo1_no_charge = "一段冲锋刺 -> 左双刺",
-        combo2_charge_stab = "二段双刺 -> 冲锋刺",
-        always_left_double_stab = "二段右双刺 -> 左双刺",
-        hotkey_hint = "热键左双刺：开启后，在轻攻击前两段中输入 后 + 前 + 攻击 触发左双刺。",
-        hotkey_left_double_stab = "热键左双刺",
+        charge_stab_double_stab = "前冲攻击 -> 前冲二段攻击",
+        combo1_no_charge = "连段1前冲攻击 -> 左侧二连",
+        combo2_charge_stab = "连段2前攻击 -> 前冲攻击",
+        always_left_double_stab = "连段2右侧二连 -> 左侧二连",
+        hotkey_hint = "热键左侧二连：启用时，可用「后 + 前 + 攻击」在连段1和2中打出左侧二连。",
+        hotkey_left_double_stab = "热键左侧二连",
     },
 }
 

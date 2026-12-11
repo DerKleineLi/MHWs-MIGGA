@@ -398,38 +398,38 @@ local texts = {
         language_label = "Language",
         lang_auto = "Auto (game)",
         enabled = "Enabled",
-        trigger_on_everything = "Jump off any target (not only monsters)",
-        unlimited_jump = "Unlimited enemy steps",
+        trigger_on_everything = "Enemy step and extract on any hit (not only monsters)",
+        unlimited_jump = "Unlimited enemy steps (no 3-step limit)",
         kinsect = "Kinsect",
-        recall_kinsect_tripple_up = "Recall the kinsect before its attack (triple up)",
-        recall_kinsect_no_tripple_up = "Recall the kinsect before its attack (no triple up)",
-        recall_kinsect_on_hit_tripple_up = "Recall the kinsect after its attack hits (triple up)",
-        recall_kinsect_on_hit_no_tripple_up = "Recall the kinsect after its attack hits (no triple up)",
+        recall_kinsect_tripple_up = "Recall kinsect before its colab attack (triple up)",
+        recall_kinsect_no_tripple_up = "Recall kinsect before its colab attack (no triple up)",
+        recall_kinsect_on_hit_tripple_up = "Recall kinsect when its colab attack hits (triple up)",
+        recall_kinsect_on_hit_no_tripple_up = "Recall kinsect when its colab attack hits (no triple up)",
         movement = "Movement",
-        enemy_step_direction_fix = "Fix enemy step direction",
-        enemy_step_direction_fix_lagged = "Fix enemy step direction (R1 held on hit)",
-        fall_direction_fix = "Fix fall direction",
-        disable_scar_reaction = "No wound hit reaction",
-        disable_scar_reaction_lagged = "No wound hit reaction (R1 held on hit)",
+        enemy_step_direction_fix = "Enemy step goes up-back instead of straight up",
+        enemy_step_direction_fix_lagged = "Enemy step goes up-back (R1 still held on hit)",
+        fall_direction_fix = "Keep the strike's momentum when falling",
+        disable_scar_reaction = "No forced monster flinch on wound hits",
+        disable_scar_reaction_lagged = "No forced monster flinch on wound hits (R1 still held on hit)",
     },
     zh = {
         title = "操虫棍操虫斩 (Insect Glaive Kinsect Slash)",
         language_label = "语言",
         lang_auto = "跟随游戏",
         enabled = "启用",
-        trigger_on_everything = "命中任何目标都触发舞踏（不只怪物）",
-        unlimited_jump = "无限舞踏",
+        trigger_on_everything = "命中任何物体都触发舞踏和点灯",
+        unlimited_jump = "无限舞踏（无视 3 次限制）",
         kinsect = "猎虫",
         recall_kinsect_tripple_up = "猎虫攻击前先召回（三灯）",
         recall_kinsect_no_tripple_up = "猎虫攻击前先召回（非三灯）",
-        recall_kinsect_on_hit_tripple_up = "猎虫命中后召回（三灯）",
-        recall_kinsect_on_hit_no_tripple_up = "猎虫命中后召回（非三灯）",
+        recall_kinsect_on_hit_tripple_up = "猎虫共斗命中后召回（三灯）",
+        recall_kinsect_on_hit_no_tripple_up = "猎虫共斗命中后召回（非三灯）",
         movement = "移动",
-        enemy_step_direction_fix = "修正舞踏方向",
+        enemy_step_direction_fix = "修正舞踏方向（改为向后上）",
         enemy_step_direction_fix_lagged = "修正舞踏方向（命中时仍按住 R1 的情况下）",
-        fall_direction_fix = "修正下落方向",
-        disable_scar_reaction = "命中伤口不触发反应",
-        disable_scar_reaction_lagged = "命中伤口不触发反应（命中时仍按住 R1 的情况下）",
+        fall_direction_fix = "下落时保持惯性",
+        disable_scar_reaction = "禁用击中伤口的怪物强制硬直",
+        disable_scar_reaction_lagged = "禁用击中伤口的怪物强制硬直（命中时仍按住 R1 的情况下）",
     },
 }
 
@@ -749,6 +749,8 @@ re.on_draw_ui(function()
 
     checkbox(t, "trigger_on_everything")
     checkbox(t, "unlimited_jump")
+    checkbox(t, "disable_scar_reaction")
+    checkbox(t, "disable_scar_reaction_lagged")
 
     imgui.text(t.kinsect)
     checkbox(t, "recall_kinsect_tripple_up")
@@ -760,8 +762,6 @@ re.on_draw_ui(function()
     checkbox(t, "enemy_step_direction_fix")
     checkbox(t, "enemy_step_direction_fix_lagged")
     checkbox(t, "fall_direction_fix")
-    checkbox(t, "disable_scar_reaction")
-    checkbox(t, "disable_scar_reaction_lagged")
 
     imgui.tree_pop()
 end)
