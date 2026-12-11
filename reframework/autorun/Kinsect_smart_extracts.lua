@@ -220,19 +220,19 @@ re.on_draw_ui(function()
     local changed
     changed, config.enabled = imgui.checkbox(t.enabled .. "###KSEEnabled", config.enabled)
 
+    local new_index
+    local language_index = 1
+    for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
+    changed, new_index = imgui.combo(t.language_label .. "###KSELanguage", language_index, { t.lang_auto, "English", "中文" })
+    if changed then config.language = LANGUAGE_CODES[new_index] end
+
     local names, index = {}, 1
     for i, value in ipairs(REPLACE_OPTIONS) do
         names[i] = t.replace[value]
         if value == config.replace_green then index = i end
     end
-    local new_index
     changed, new_index = imgui.combo(t.replace_green .. "###KSEReplace", index, names)
     if changed then config.replace_green = REPLACE_OPTIONS[new_index] end
-
-    local language_index = 1
-    for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
-    changed, new_index = imgui.combo(t.language_label .. "###KSELanguage", language_index, { t.lang_auto, "English", "中文" })
-    if changed then config.language = LANGUAGE_CODES[new_index] end
 
     imgui.tree_pop()
 end)
