@@ -13,7 +13,7 @@
                                   repo -> Fluffy Mods\<entry> -> game (only if the entry is enabled in Fluffy)
                                   presets are copied only if missing (-Force overwrites)
   ref diff                        compare repo / Fluffy source / game for every mod
-  ref launch                      start the game through Steam
+  ref launch | stop | restart     start / close (gracefully; -Force kills after 20 s) the game
 
   Common: -Game main|beta  (default from tools/ref.config.json)
 #>
@@ -305,10 +305,25 @@ switch ($Command.ToLower()) {
         }
     }
 
-    "launch" {
-        if (Get-GameProcess) { Write-Color "already running" Yellow; break }
-        Start-Process "steam://rungameid/$($GameCfg.steam_appid)"
-        Write-Color "launch requested via Steam (appid $($GameCfg.steam_appid))" Green
+    { $_ -in "launch", "stop", "restart" } {
+        if ($_ -in "stop", "restart") {
+            $p = Get-GameProcess
+            if ($p) {
+                Write-Host "closing $Game (pid $($p.Id))..."
+                [void]$p.CloseMainWindow()
+                if (-not $p.WaitForExit(20000)) {
+                    if ($Force) { Stop-Process -Id $p.Id -Force; Write-Color "killed" Yellow }
+                    else { throw "game did not exit within 20 s (a dialog may be open). Use -Force to kill it." }
+                }
+                Write-Color "stopped" Green
+                Start-Sleep -Seconds 3
+            } else { Write-Host "$Game not running" }
+        }
+        if ($_ -in "launch", "restart") {
+            if (Get-GameProcess) { Write-Color "already running" Yellow; break }
+            Start-Process "steam://rungameid/$($GameCfg.steam_appid)"
+            Write-Color "launch requested via Steam (appid $($GameCfg.steam_appid))" Green
+        }
     }
 
     default {
