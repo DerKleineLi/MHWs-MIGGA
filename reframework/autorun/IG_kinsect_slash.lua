@@ -61,7 +61,8 @@ local function controller(hunter, layer)
     return hunter:get_BaseActionController()
 end
 
--- class name -> list of {category, index}, rebuilt when the action list object changes
+-- class name -> list of {category, index}, rebuilt when the action list object or the weapon
+-- changes (switching weapons refills the same list object)
 local name_index = {}
 
 local function names(layer)
@@ -69,10 +70,11 @@ local function names(layer)
     local hunter = H.master_hunter()
     local list = hunter and controller(hunter, layer):get_field("_ActionList")
     if not list then return nil end
+    local weapon = hunter:get_WeaponType()
     local index = name_index[layer]
-    if index and index.addr == list:get_address() then return index end
+    if index and index.addr == list:get_address() and index.weapon == weapon then return index end
 
-    index = { addr = list:get_address(), by_name = {}, by_id = {} }
+    index = { addr = list:get_address(), weapon = weapon, by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
