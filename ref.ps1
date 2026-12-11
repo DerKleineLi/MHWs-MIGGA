@@ -13,6 +13,7 @@
                                   repo -> Fluffy Mods\<entry> -> game (only if the entry is enabled in Fluffy)
                                   presets are copied only if missing (-Force overwrites)
   ref diff                        compare repo / Fluffy source / game for every mod
+  ref api <endpoint> [k=v ...] [-Body json]   call the re-engine-mcp WebAPI (localhost:8899), e.g. ref api search query=Wp10 limit=5
   ref launch | stop | restart     start / close (gracefully; -Force kills after 20 s) the game
 
   Common: -Game main|beta  (default from tools/ref.config.json)
@@ -32,7 +33,8 @@ param(
     [switch]$Lua,
     [string]$Grep,
     [switch]$All,
-    [switch]$Force
+    [switch]$Force,
+    [string]$Body
 )
 
 $ErrorActionPreference = "Stop"
@@ -302,6 +304,25 @@ switch ($Command.ToLower()) {
                 $c = if ($sg -eq "DIFF" -or $sf -eq "DIFF") { "Yellow" } else { "Gray" }
                 Write-Color ("{0,-58} fluffy:{1,-7} game:{2}" -f $f, $sf, $sg) $c
             }
+        }
+    }
+
+    "api" {
+        # ref api search query=Wp10Action limit=5      -> GET /api/explorer/search?...
+        # ref api /api/player                          -> GET as-is
+        # ref api chain -Body '{...}'                  -> POST /api/explorer/chain
+        if (-not $Rest) { throw "usage: ref api <endpoint|/path> [k=v ...] [-Body json]" }
+        $ep = $Rest[0]
+        $path = if ($ep.StartsWith("/")) { $ep } else { "/api/explorer/$ep" }
+        $q = @($Rest | Select-Object -Skip 1 | ForEach-Object { $k, $v = $_ -split '=', 2; "$k=$([Uri]::EscapeDataString($v))" }) -join "&"
+        $url = "http://localhost:8899$path$(if ($q) { "?$q" })"
+        try {
+            if ($Body) { $r = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $url -Body $Body -ContentType "application/json" -TimeoutSec $Timeout }
+            else { $r = Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec $Timeout }
+            $r.Content
+        } catch {
+            if ($_.Exception.Response) { (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() } else { throw "WebAPI not reachable at localhost:8899 (main game running with the C# plugin?): $($_.Exception.Message)" }
+            exit 1
         }
     }
 
