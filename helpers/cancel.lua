@@ -15,6 +15,10 @@
 --   q.pre      true for the pre-input part
 --   q.target   class name of the target action, nil for a group gate
 --   q.layer    action layer of the target (0 base, 1 sub)
+--   q.weapon   true when the question is about the weapon's cancel track (_MotionSequenceID 1,
+--              app.HunterDef.CANCEL_MOTION_SEQUENCE.WP). Questions with it false (0, COMMON) are
+--              about the common track, e.g. sheathed actions and items, where the same numbers
+--              mean other flags: answer weapon flags (H.cancel_flags of a WpNNCancel) only when true.
 --   q.allowed  the game's answer
 -- fn returns true (open), false (closed) or nil (keep the answer). The answer decides: a flag
 -- answered open lets its branch cancel at once, button branches included. With several fns the
@@ -175,6 +179,7 @@ local function hook(signature, pre)
             index = question:get_field("_CancelIndex"),
             pre = pre,
             layer = layer,
+            weapon = question:get_field("_MotionSequenceID") == 1,
             target = target_name(call.hunter, layer, question:get_field("_ActionID")),
             allowed = (sdk.to_int64(retval) & 1) == 1,
         }
