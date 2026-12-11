@@ -11,6 +11,18 @@
 -- action table reads them. Inside fn, read with H.command(kind, cmd) and change with
 -- H.set_command(kind, cmd, on): off blocks an input, on injects it (an injected cancel bit is a
 -- cancel window that opens exactly when you want).
+--
+-- Windows come from the current motion's cancel track (e.g. app.motion_track.Wp10Cancel): each
+-- command is bound to one flag of it, which has a pre-input part (_Pre_X) and a cancel part (X).
+-- A press before the pre-input window is dropped. A press inside it is remembered, and the action
+-- changes as soon as the cancel window opens. A press inside the cancel window changes it on the
+-- next frame. Each command keeps its own accepted press (pressing it again adds nothing), and
+-- accepted presses of different commands do not clear each other: when the windows open the
+-- action table takes the one it checks first, whatever the press order (USlash: dodge > triangle
+-- > circle, both ways). Some branches (circle from USlash) are registered "by case" by the table's
+-- prepare scan and do not show up here: no binding, no accepted press, yet they are pre-input too.
+-- H.command_section(cmd) tells which part is open now, H.command_accepted(cmd) whether the current
+-- action has an accepted press of cmd (only for commands bound the normal way).
 
 local KIND_FIELD = { normal = "_CommandResultNormal", cancel = "_CommandResultCancel", keep = "_CommandResultKeep" }
 local callbacks = {}
@@ -101,4 +113,38 @@ function H.set_command(kind, cmd, on)
     if not bits then return false end
     bits:call(on and "on(System.Int32)" or "off(System.Int32)", cmd)
     return true
+end
+
+-- The command's window now: "cancel", "pre" (pre-input only), "none" (a press is dropped),
+-- or nil when the current action does not bind the command at all.
+function H.command_section(cmd)
+    local controller = master_command_controller()
+    local hunter = H.master_hunter()
+    if not (controller and hunter) then return nil end
+    for layer = 0, 1 do
+        local bound = controller:call("getCancelIndex", layer, cmd)
+        if bound and bound:call("get_IsValid") then
+            local index = bound:get_field("_CancelIndex")
+            if hunter:call("checkCancelMotion", index, false) then return "cancel" end
+            if hunter:call("checkPreCancelMotion", index) then return "pre" end
+            return "none"
+        end
+    end
+    return nil
+end
+
+-- The current action already has a press of the command that the game accepted
+-- (made inside its pre-input or cancel window). Cleared when the action changes.
+function H.command_accepted(cmd)
+    local controller = master_command_controller()
+    local holder = controller and controller:get_field("_CommandHolder")
+    local list = holder and holder:get_field("_CommandList")
+    local input = list and list:get_element(cmd)
+    local infos = input and input:get_field("_InputInfo")
+    if not infos then return false end
+    for i = 0, infos:get_size() - 1 do
+        local info = infos:get_element(i)
+        if info and info:get_field("_Pushed") then return true end
+    end
+    return false
 end

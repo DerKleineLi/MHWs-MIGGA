@@ -31,7 +31,7 @@ Line endings of the mod file are kept.
 | `core` | | `H.enum(type)`, `H.master_player()`, `H.master_hunter()` |
 | `action` | core | `H.get_action()`, `H.is_action(a)`, `H.action_name(c, i)`, `H.find_action(class, layer, nth)`, `H.change_action(a)` |
 | `motion` | core | `H.get_motion()`, `H.change_motion(bank, id, start, interp, mode, curve)`, `H.play_motions(steps, opts)`, `H.stop_motions()` |
-| `command` | core | `H.on_commands(fn)`, `H.command(kind, cmd)`, `H.set_command(kind, cmd, on)` |
+| `command` | core | `H.on_commands(fn)`, `H.command(kind, cmd)`, `H.set_command(kind, cmd, on)`, `H.find_commands(checker, button)`, `H.command_section(cmd)`, `H.command_accepted(cmd)` |
 | `lang` | core | `H.game_language()`, `H.ui_language(setting, texts)` |
 
 An action `a` is a class full name (`"app.Wp10Action.cBatonVSlash"`) or `{category, index}`.
@@ -81,6 +81,36 @@ H.change_action("app.Wp10Action.cBatonMoveAttack")
 H.play_motions({ { bank = bank, id = id, start = frame } }, { after_action = "app.Wp10Action.cBatonMoveAttack" })
 ```
 
+Change a branch only for a special input (input intent + the game's own branch):
+
+Do not rebuild the game's pre-input and priority rules. Record the intent when the button is
+pressed, and act only when the game itself enters the action you replace; anything else (a dodge
+pressed later, another branch, no branch at all) just drops the intent.
+
+```lua
+-- back + forward + triangle: the attack triangle leads to becomes a left double stab
+local intent = false
+local last_action = nil
+
+H.on_commands(function()
+    if intent or not H.command("normal", 22) then return end
+    local section = H.command_section(22) -- a press before the pre-input window is dropped
+    if section == "pre" or section == "cancel" then intent = back_forward_done() end
+end)
+
+re.on_application_entry("UpdateMotionFrame", function()
+    local category, index = H.get_action()
+    local action = category and (category .. ":" .. index)
+    if action ~= last_action then last_action, intent = action, false end -- any change drops it
+end)
+
+-- in a doEnter hook of the attacks triangle leads to:
+--     if intent then H.play_motions(left_double_stab_steps, { bank = 20 }) end
+```
+
+`doEnter` runs before the action change is seen by the frame callback, so the intent is still
+there when the replaced action starts. IG_better_stab.lua uses this for its hotkey.
+
 Custom cancel window / block an input (command):
 
 ```lua
@@ -111,12 +141,33 @@ end)
   directly, like dodge, not attacks.)
 - Command numbers are positions in `cPlayerCommandController._CommandHolder._CommandList`
   (133 in total). Known: 22/23 triangle trigger, 24/25 circle trigger, 55/56 triangle/circle held.
-- Recorded on the press frame (IG, USlash):
-  - in idle: `22: normal + cancel`, `23: normal`, `55: normal + keep`
-  - in USlash before its window: `22: normal` only, and nothing happens
-  - in USlash inside its window: `22: normal + cancel`, and the next attack starts
-  - so `normal` = pressed now, `cancel` = pressed now and the window is open. Pressing early
-    is not buffered here: those presses are lost.
+- **Pre-input**: the motion's cancel track (`app.motion_track.Wp10Cancel`, `HunterCommonCancel`,
+  ...) has each flag twice: `_Pre_X` (pre-input window) and `X` (cancel window), placed per motion.
+  `H.command_section(cmd)` reads which one is open for a command (`HunterCharacter.checkPreCancelMotion`
+  / `checkCancelMotion` on the command's bound cancel index). Each command keeps its last presses in
+  `cPlayerCommandInput._InputInfo`, with the section they were made in (`H.command_accepted`).
+- Recorded (IG, triangle; USlash: pre-input from about frame 38, cancel from 76.6; VSlash: 25 / 50):
+  - before the pre-input window: `22: normal` only, the press is dropped
+  - inside the pre-input window: the press is kept, and the next attack starts on the frame the
+    cancel window opens (up to ~38 frames later in USlash)
+  - inside the cancel window: the next attack starts on the next frame
+  - pressing triangle again adds no new entry
+  - triangle then dodge, and dodge then triangle: both stay accepted, both windows open on the same
+    frame, dodge wins either way. Circle then triangle, and triangle then circle: triangle wins
+    either way. So there is no "last press wins": USlash checks dodge > triangle > circle.
+  - while triangle waits (`PushToSuccess` stays on until the action changes), circle's command 24
+    (same conflict group G2) no longer succeeds: the first accepted command blocks its group.
+  - circle from USlash is pre-input too (pressed at frame 40, derives at 77; pressed at 34: dropped),
+    but leaves no binding and no `_InputInfo` entry. On every action change `cPlayerBTableManager`
+    runs the action table in PREPARE_ACTION mode to scan which commands the action uses
+    (`cPlayerBTableScanInfo`); circle is probably registered "by case" there
+    (`registerCommandWithCase`). Not verified yet.
+  - every command also has conflict groups (`cRuntimePlayerCommandHolder._ConflictResolve`, G1..G6
+    or CONTINUE) and an update order (`_CommandList_Update`): triangle 22 / circle 24 are in G2,
+    dodge (8, 27, 49..54) in G1/G4, button + stick variants come before the plain button. They
+    decide between commands that succeed on the same frame; no effect across frames was seen.
+  - so `normal` = pressed now, `cancel` = pressed now and the window is open. A derivation change
+    that depends on input should decide on an accepted press and use it when the action changes.
 - Inside an `on_commands` callback, the frame after a button is released read action 0/0 and
   motion 0 once; check `H.get_action()` for nil/0 there, or decide outside the callback.
 
