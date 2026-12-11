@@ -2410,7 +2410,8 @@ end
 -- app.Wp10Insect.evAttackPreProcess(app.HitInfo)
 sdk.hook(sdk.find_type_definition("app.Wp10Insect"):get_method("evAttackPreProcess(app.HitInfo)"), 
 function(args)
-    if not config.enabled then return end
+    -- third-party getters (e.g. Pandora) work with the mod switched off, as before; its own presets do not
+    if not config.enabled and next(third_party_property_getter) == nil then return end
     local this = sdk.to_managed_object(args[2])
     if not this then return end
     local this_hunter = this:get_Hunter()
@@ -2429,7 +2430,7 @@ function(args)
     }
     hit_data.key = get_key(hit_data)
 
-    local motion_config = get_motion_config(hit_data.key)
+    local motion_config = config.enabled and get_motion_config(hit_data.key) or get_empty_motion_config()
     for name, func in pairs(third_party_property_getter) do
         local ok, properties = pcall(func, this_hunter, hit_info)
         if ok and properties then
@@ -2478,7 +2479,8 @@ end)
 --app.mcShellColHit.evAttackPreProcess(app.HitInfo)
 sdk.hook(sdk.find_type_definition("app.mcShellColHit"):get_method("evAttackPreProcess(app.HitInfo)"),
 function(args)
-    if not config.enabled then return end
+    -- third-party getters (e.g. Pandora) work with the mod switched off, as before; its own presets do not
+    if not config.enabled and next(third_party_property_getter) == nil then return end
     local this = sdk.to_managed_object(args[2])
     if not this then return end
     local owner = this:get_Owner()
@@ -2524,7 +2526,7 @@ function(args)
     }
     hit_data.key = get_key(hit_data)
 
-    local motion_config = get_motion_config(hit_data.key)
+    local motion_config = config.enabled and get_motion_config(hit_data.key) or get_empty_motion_config()
     for name, func in pairs(third_party_property_getter) do
         local ok, properties = pcall(func, this, hit_info)
         if ok and properties then
@@ -2559,7 +2561,8 @@ end)
 -- app.HunterCharacter.evHit_AttackPreProcess(app.HitInfo)
 sdk.hook(sdk.find_type_definition("app.HunterCharacter"):get_method("evHit_AttackPreProcess(app.HitInfo)"), 
 function(args)
-    if not config.enabled then return end
+    -- third-party getters (e.g. Pandora) work with the mod switched off, as before; its own presets do not
+    if not config.enabled and next(third_party_property_getter) == nil then return end
     local this_hunter = sdk.to_managed_object(args[2])
     if not this_hunter then return end
     if not (this_hunter:get_IsMaster() and this_hunter:get_IsUserControl()) then return end
@@ -2585,7 +2588,7 @@ function(args)
 
     hit_data.key = get_key(hit_data)
 
-    local motion_config = get_motion_config(hit_data.key)
+    local motion_config = config.enabled and get_motion_config(hit_data.key) or get_empty_motion_config()
     for name, func in pairs(third_party_property_getter) do
         local ok, properties = pcall(func, this_hunter, hit_info)
         if ok and properties then
@@ -2639,7 +2642,8 @@ end
 
 sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("evHit_DamagePreProcess(app.HitInfo)"),
 function(args)
-    if not config.enabled then return end
+    -- third-party getters (e.g. Pandora) work with the mod switched off, as before; its own presets do not
+    if not config.enabled and next(third_party_property_getter) == nil then return end
     local hit_info = sdk.to_managed_object(args[3])
     if not hit_info then return end
     local owner = hit_info:get_field("<AttackOwner>k__BackingField")
@@ -2662,7 +2666,7 @@ function(args)
     }
     hit_data.key = get_key(hit_data)
 
-    local motion_config = get_motion_config(hit_data.key)
+    local motion_config = config.enabled and get_motion_config(hit_data.key) or get_empty_motion_config()
     for name, func in pairs(third_party_property_getter) do
         local ok, properties = pcall(func, hunter, hit_info)
         if ok and properties then
