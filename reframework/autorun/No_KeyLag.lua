@@ -395,7 +395,7 @@ local function draw_combo(label, id, current_value, values, display_names)
 end
 
 local function draw_weapon(wp)
-    if not imgui.tree_node(weapon_name(wp) .. "##WNode" .. wp) then return end
+    if not imgui.tree_node(weapon_name(wp) .. "###WNode" .. wp) then return end
 
     local current_wp = get_current_weapon_type()
     for _, key_idx in ipairs(KEY_ORDER) do
@@ -420,7 +420,7 @@ local function draw_weapon(wp)
 end
 
 re.on_draw_ui(function()
-    if not imgui.tree_node(get_text("mod_title") .. "##NoKeyLagMain") then return end
+    if not imgui.tree_node(get_text("mod_title") .. "###NoKeyLagMain") then return end
 
     local changed
     changed, config.enabled = imgui.checkbox(get_text("enable_mod_label") .. "##NoKeyLagEnable", config.enabled)
@@ -440,7 +440,7 @@ re.on_draw_ui(function()
     imgui.text(get_text("note_line2"))
     imgui.separator()
 
-    if imgui.tree_node(get_text("weapon_settings_label") .. "##NoKeyLagWeapons") then
+    if imgui.tree_node(get_text("weapon_settings_label") .. "###NoKeyLagWeapons") then
         for wp = 0, WEAPON_TYPE_COUNT - 1 do draw_weapon(wp) end
         imgui.tree_pop()
     end
