@@ -776,7 +776,7 @@ local texts = {
         },
     },
     zh = {
-        title = "万向移动",
+        title = "万向移动 (OmniMove)",
         enabled = "启用",
         language_label = "语言",
         lang_auto = "自动（跟随游戏）",
