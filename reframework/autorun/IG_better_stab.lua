@@ -196,6 +196,8 @@ end
 --       { id = 261, start = 70 },                             -- no to_frame: last step
 --   }, { bank = 20 })
 -- Each step plays until its motion reaches to_frame, then the next step starts.
+-- loop = true: the step restarts its motion (from start, with its interp) when it nears the
+-- motion's end, until another motion takes over (loop_margin: frames before the end, default 2).
 -- The sequence stops by itself when another motion takes over (the player did something else).
 -- opts.bank: default bank for the steps (else the current bank)
 -- opts.after_action: class name or {category, index}; wait until the hunter is in this action
@@ -211,6 +213,7 @@ function H.stop_motions()
 end
 
 local SETTLE_UPDATES = 5 -- updates to wait for a step's motion to show up
+local LOOP_SETTLE_UPDATES = 3 -- updates after a loop restart before checking the end again
 
 local function start_step(seq)
     local step = seq.steps[seq.step]
@@ -261,7 +264,18 @@ re.on_application_entry("UpdateMotionFrame", function()
     end
     seq.seen = true
 
-    if step.to_frame and frame >= step.to_frame then
+    if step.loop then
+        if seq.loop_settle and seq.loop_settle > 0 then
+            seq.loop_settle = seq.loop_settle - 1
+            return
+        end
+        local layer = H.motion_layer()
+        local end_frame = layer and layer:get_EndFrame() or 0
+        if end_frame > 0 and frame >= end_frame - (step.loop_margin or 2) then
+            H.change_motion(step.bank or seq.bank, step.id, step.start or 0, step.interp, step.mode, step.curve)
+            seq.loop_settle = LOOP_SETTLE_UPDATES
+        end
+    elseif step.to_frame and frame >= step.to_frame then
         if seq.step == #seq.steps then H.stop_motions() return end
         seq.step = seq.step + 1
         start_step(seq)
