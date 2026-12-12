@@ -21,12 +21,14 @@ local CONFIG_FILENAME = "kinsect_smart_extracts.json"
 
 local function enum_values(type_name)
     local values = {}
-    local td = sdk.find_type_definition(type_name)
-    if td then
-        for _, field in ipairs(td:get_fields()) do
+    local enum_type = sdk.find_type_definition(type_name)
+    if enum_type then
+        for _, field in ipairs(enum_type:get_fields()) do
             if field:is_static() then
-                local ok, value = pcall(field.get_data, field, nil)
-                if ok and type(value) == "number" then values[field:get_name()] = value end
+                local ok, field_value = pcall(field.get_data, field, nil)
+                if ok and type(field_value) == "number" then
+                    values[field:get_name()] = field_value
+                end
             end
         end
     end
@@ -57,7 +59,13 @@ local texts = {
         enabled = "Enabled",
         smart = "Smart extracts",
         replace_green = "Replace green with",
-        replace = { [-1] = "Nothing (ignore green)", [0] = "Red", [1] = "White", [2] = "Orange", [3] = "Green (unchanged)" },
+        replace = {
+            [-1] = "Nothing (ignore green)",
+            [0] = "Red",
+            [1] = "White",
+            [2] = "Orange",
+            [3] = "Green (unchanged)",
+        },
         language_label = "Language",
         lang_auto = "Auto (game)",
     },
@@ -66,7 +74,13 @@ local texts = {
         enabled = "启用",
         smart = "智能点灯",
         replace_green = "绿灯替换为",
-        replace = { [-1] = "禁用绿灯", [0] = "红灯", [1] = "白灯", [2] = "橙灯", [3] = "绿灯（不替换）" },
+        replace = {
+            [-1] = "禁用绿灯",
+            [0] = "红灯",
+            [1] = "白灯",
+            [2] = "橙灯",
+            [3] = "绿灯（不替换）",
+        },
         language_label = "语言",
         lang_auto = "跟随游戏",
     },
@@ -86,14 +100,18 @@ do
     if type(saved) == "table" then
         if type(saved.smart) == "boolean" then
             config.smart = saved.smart
-            if type(saved.enabled) == "boolean" then config.enabled = saved.enabled end
+            if type(saved.enabled) == "boolean" then
+                config.enabled = saved.enabled
+            end
         elseif type(saved.enabled) == "boolean" then
             config.smart = saved.enabled -- older versions: "enabled" was the smart extracts option
         end
         if saved.replace_green == -1 or REPLACE_COLOR[saved.replace_green] ~= nil then
             config.replace_green = saved.replace_green
         end
-        if saved.language == "auto" or texts[saved.language] then config.language = saved.language end
+        if saved.language == "auto" or texts[saved.language] then
+            config.language = saved.language
+        end
     end
 end
 
@@ -101,23 +119,25 @@ end
 
 local app_language_to_code = {}
 do
-    local names = { ENGLISH = "en", SIMPLELIFIED_CHINESE = "zh", TRANSITIONAL_CHINESE = "zh" }
-    for name, value in pairs(enum_values("app.LanguageDef.LANGUAGE_APP")) do
-        if names[name] then app_language_to_code[value] = names[name] end
+    local code_by_name = { ENGLISH = "en", SIMPLELIFIED_CHINESE = "zh", TRANSITIONAL_CHINESE = "zh" }
+    for name, app_language in pairs(enum_values("app.LanguageDef.LANGUAGE_APP")) do
+        if code_by_name[name] then
+            app_language_to_code[app_language] = code_by_name[name]
+        end
     end
 end
 
 local get_text_language_method = nil
 do
-    local td = sdk.find_type_definition("app.OptionUtil")
-    get_text_language_method = td and td:get_method("getTextLanguage()")
+    local option_util_type = sdk.find_type_definition("app.OptionUtil")
+    get_text_language_method = option_util_type and option_util_type:get_method("getTextLanguage()")
 end
 
 local function ui_language()
     if config.language ~= "auto" then return texts[config.language] and config.language or "en" end
     if not get_text_language_method then return "en" end
-    local ok, value = pcall(get_text_language_method.call, get_text_language_method, nil)
-    return ok and app_language_to_code[value] or "en"
+    local ok, app_language = pcall(get_text_language_method.call, get_text_language_method, nil)
+    return ok and app_language_to_code[app_language] or "en"
 end
 
 -- --- Core ---
@@ -126,36 +146,51 @@ local function read_stock(insect)
     local stock = {}
     local array = insect:get_field("_ExtraStock")
     if not array then return nil end
-    for i, element in ipairs(array:get_elements()) do
-        stock[i] = element.value__
+    for index, element in ipairs(array:get_elements()) do
+        stock[index] = element.value__
     end
     return stock, array
 end
 
 -- old stock + new color -> what should be kept, in order (oldest first)
-local function smart_stock(old, new_color, capacity)
+local function smart_stock(old_stock, new_color, capacity)
     local list = {}
-    for _, color in ipairs(old) do
-        if color ~= NONE then list[#list + 1] = color end
+    for _, color in ipairs(old_stock) do
+        if color ~= NONE then
+            list[#list + 1] = color
+        end
     end
     list[#list + 1] = new_color
 
     while #list > capacity do
         local counts = {}
-        for _, color in ipairs(list) do counts[color] = (counts[color] or 0) + 1 end
+        for _, color in ipairs(list) do
+            counts[color] = (counts[color] or 0) + 1
+        end
         local drop = nil
         for _, color in ipairs({ RED, WHITE, ORANGE }) do
-            if (counts[color] or 0) > 1 then drop = color break end
+            if (counts[color] or 0) > 1 then
+                drop = color
+                break
+            end
         end
-        if not drop and counts[GREEN] then drop = GREEN end
+        if not drop and counts[GREEN] then
+            drop = GREEN
+        end
 
         local removed = false
         if drop then
-            for i, color in ipairs(list) do
-                if color == drop then table.remove(list, i) removed = true break end
+            for index, color in ipairs(list) do
+                if color == drop then
+                    table.remove(list, index)
+                    removed = true
+                    break
+                end
             end
         end
-        if not removed then table.remove(list, 1) end
+        if not removed then
+            table.remove(list, 1)
+        end
     end
     return list
 end
@@ -166,7 +201,8 @@ local function write_stock(array, list)
     end
 end
 
-sdk.hook(sdk.find_type_definition("app.Wp10Insect"):get_method("setExtraStock(app.Wp10Def.EXTRACT_TYPE, via.vec3)"),
+sdk.hook(sdk.find_type_definition("app.Wp10Insect")
+    :get_method("setExtraStock(app.Wp10Def.EXTRACT_TYPE, via.vec3)"),
 function(args)
     if not resolved or not config.enabled then return end
     local insect = sdk.to_managed_object(args[2])
@@ -190,11 +226,11 @@ function(args)
         insect:offInsectActionFlag(MULTI_HIT_ACTION)
     end
 
-    local old = read_stock(insect)
-    if not old then return end
+    local old_stock = read_stock(insect)
+    if not old_stock then return end
     local storage = thread.get_hook_storage()
     storage.insect = insect
-    storage.old = old
+    storage.old = old_stock
     storage.color = color
     storage.ignore = ignore
     storage.smart = config.smart
@@ -224,27 +260,38 @@ end)
 -- --- UI ---
 
 re.on_draw_ui(function()
-    local t = texts[ui_language()]
-    if not imgui.tree_node(t.title .. "###KinsectSmartExtracts") then return end
+    local text = texts[ui_language()]
+    if not imgui.tree_node(text.title .. "###KinsectSmartExtracts") then return end
 
     local changed
-    changed, config.enabled = imgui.checkbox(t.enabled .. "###KSEEnabled", config.enabled)
+    changed, config.enabled = imgui.checkbox(text.enabled .. "###KSEEnabled", config.enabled)
 
     local new_index
     local language_index = 1
-    for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
-    changed, new_index = imgui.combo(t.language_label .. "###KSELanguage", language_index, { t.lang_auto, "English", "中文" })
-    if changed then config.language = LANGUAGE_CODES[new_index] end
-
-    changed, config.smart = imgui.checkbox(t.smart .. "###KSESmart", config.smart)
-
-    local names, index = {}, 1
-    for i, value in ipairs(REPLACE_OPTIONS) do
-        names[i] = t.replace[value]
-        if value == config.replace_green then index = i end
+    for code_index, code in ipairs(LANGUAGE_CODES) do
+        if code == config.language then
+            language_index = code_index
+        end
     end
-    changed, new_index = imgui.combo(t.replace_green .. "###KSEReplace", index, names)
-    if changed then config.replace_green = REPLACE_OPTIONS[new_index] end
+    changed, new_index = imgui.combo(text.language_label .. "###KSELanguage", language_index,
+        { text.lang_auto, "English", "中文" })
+    if changed then
+        config.language = LANGUAGE_CODES[new_index]
+    end
+
+    changed, config.smart = imgui.checkbox(text.smart .. "###KSESmart", config.smart)
+
+    local replace_names, replace_index = {}, 1
+    for option_index, option in ipairs(REPLACE_OPTIONS) do
+        replace_names[option_index] = text.replace[option]
+        if option == config.replace_green then
+            replace_index = option_index
+        end
+    end
+    changed, new_index = imgui.combo(text.replace_green .. "###KSEReplace", replace_index, replace_names)
+    if changed then
+        config.replace_green = REPLACE_OPTIONS[new_index]
+    end
 
     imgui.tree_pop()
 end)
