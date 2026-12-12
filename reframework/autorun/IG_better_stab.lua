@@ -109,6 +109,15 @@ function H.find_action(name, layer, nth)
     return id[1], id[2]
 end
 
+-- class full names of every action of the current weapon on a layer, sorted
+function H.action_names(layer)
+    local index_table = names(layer)
+    local list = {}
+    for name in pairs(index_table and index_table.by_name or {}) do list[#list + 1] = name end
+    table.sort(list)
+    return list
+end
+
 -- the action object (e.g. app.Wp10Action.cBatonMoveAttack) for reading its data
 function H.action_object(category, index, layer)
     local hunter = H.master_hunter()
