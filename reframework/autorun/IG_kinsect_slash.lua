@@ -12,9 +12,9 @@ How it works (measured):
   (cEnemyStep, motion 193), and the kinsect is sent out (cPassFrontCurve), recalled first
   (cJumpSlashBack) when it cannot join yet. When the sent kinsect hits, it can be recalled.
 - R1 released and no hit: the game ends 466 at about frame 41 and goes on with its miss fall
-  467; from frame 40 (or 467) the mod plays the fall motion 190 instead (helpers: play_motions, looped) inside the same
-  action, flying along the camera direction while slowing down; the game lands it by itself
-  (cSelfJumpLand).
+  467; from frame 40 (or 467) the mod plays the fall motion 190 instead (helpers: play_motions,
+  looped) inside the same action, flying along the camera direction while slowing down; the game
+  lands it by itself (cSelfJumpLand).
 - "lagged": the hit came while R1 was still held, the jump follows the release. A release within
   release_grace frames of the hit (real time, 1/60 s: hit stop does not stretch it) still counts as
   released before the hit for the enemy step direction (the hit can land almost as R1 is pressed).
@@ -724,12 +724,16 @@ do
     local saved = json.load_file(CONFIG_FILENAME)
     if type(saved) == "table" then
         for _, key in ipairs(OPTION_KEYS) do
-            if type(saved[key]) == "boolean" then config[key] = saved[key] end
+            if type(saved[key]) == "boolean" then
+                config[key] = saved[key]
+            end
         end
         if type(saved.release_grace) == "number" then
             config.release_grace = math.max(0, math.min(RELEASE_GRACE_MAX, math.floor(saved.release_grace)))
         end
-        if saved.language == "auto" or texts[saved.language] then config.language = saved.language end
+        if saved.language == "auto" or texts[saved.language] then
+            config.language = saved.language
+        end
     end
 end
 
@@ -766,7 +770,8 @@ local last_action = nil
 local released = false -- R1 released since the strike started
 local jump = nil        -- { lagged, hit_at }: hit a target, jump off once R1 is released (hit_at: os.clock)
 local step = nil        -- { lagged, started }: the enemy step the mod requested
-local fall = nil        -- { start, dir, fade, seq }: the fall motion the mod plays (looping sequence)
+-- fall: { start, direction, fade, sequence }: the fall motion the mod plays (looping sequence)
+local fall = nil
 
 local insect_send = false     -- send the kinsect out as soon as it can join
 local insect_recalled = false -- recalled it first, waiting for it to come back
@@ -789,8 +794,8 @@ end
 
 -- R1 held: the input command that keeps on while R1 is down (helpers: command)
 local function r1_down()
-    for _, cmd in ipairs(H.find_commands("1Keep", R1_BUTTON)) do
-        if H.command("normal", cmd) or H.command("keep", cmd) then return true end
+    for _, command in ipairs(H.find_commands("1Keep", R1_BUTTON)) do
+        if H.command("normal", command) or H.command("keep", command) then return true end
     end
     return false
 end
@@ -798,10 +803,10 @@ end
 -- camera look direction in the hunter's frame: { right, up, forward }
 local function camera_direction()
     local player = H.master_player()
-    local context = player and player:get_ContextHolder():get_Hunter()
-    local arg = context and context:get_ActionArg()
-    if not arg then return { 0.0, 0.0, 1.0 } end
-    local look = arg:get_CameraLookAtDir()
+    local hunter_context = player and player:get_ContextHolder():get_Hunter()
+    local action_arg = hunter_context and hunter_context:get_ActionArg()
+    if not action_arg then return { 0.0, 0.0, 1.0 } end
+    local look = action_arg:get_CameraLookAtDir()
     return { 0.0, look.y, math.sqrt(look.x * look.x + look.z * look.z) }
 end
 
@@ -828,15 +833,15 @@ end
 
 local omni_on = false
 
--- one fixed-speed segment along dir = { right, up, forward } of the hunter
-local function omni_move(speed, dir, start_frame, end_frame)
+-- one fixed-speed segment along direction = { right, up, forward } of the hunter
+local function omni_move(speed, direction, start_frame, end_frame)
     local segment = _OMNIMOVE_GLOBAL_SEGMENT_CONFIG
     if type(segment) ~= "table" then return end
     segment.enabled = true
     segment.speed_type = 3     -- fixed
     segment.direction_type = 6 -- hunter
     segment.speed = speed
-    segment.direction_vector = dir
+    segment.direction_vector = direction
     segment.start_frame = start_frame
     segment.end_frame = end_frame
     omni_on = true
@@ -878,8 +883,11 @@ H.on_commands(function()
         return
     end
     if not strike_pending then
-        for _, cmd in ipairs(H.find_commands("1Keep1Trigger", STRIKE_BUTTON)) do
-            if H.command("normal", cmd) then strike_pending = true break end
+        for _, command in ipairs(H.find_commands("1Keep1Trigger", STRIKE_BUTTON)) do
+            if H.command("normal", command) then
+                strike_pending = true
+                break
+            end
         end
     end
     if strike_pending and game_frames - fall.start >= FALL_CHAIN_FRAMES then
@@ -891,7 +899,9 @@ end)
 -- --- Per frame ---
 
 local function reset()
-    if fall then H.stop_motions() end
+    if fall then
+        H.stop_motions()
+    end
     released, jump, step, fall = false, nil, nil, nil
     insect_send, insect_recalled, insect_out = false, false, false
     omni_off()
@@ -913,12 +923,13 @@ re.on_application_entry("UpdateMotionFrame", function()
         return
     end
 
-    local dt = hunter:get_DeltaTime()
-    game_frames = game_frames + dt
+    local delta_time = hunter:get_DeltaTime()
+    game_frames = game_frames + delta_time
 
     if config.unlimited_strike then
         local weapon = hunter:get_WeaponHandling()
-        local ok, count = pcall(weapon and weapon.get_field, weapon, "_AirAimAttackCount") -- nil if a version lacks it
+        -- nil if a version lacks it
+        local ok, count = pcall(weapon and weapon.get_field, weapon, "_AirAimAttackCount")
         if ok and type(count) == "number" and count >= AIR_STRIKE_LIMIT then
             weapon:set_field("_AirAimAttackCount", AIR_STRIKE_LIMIT - 1)
         end
@@ -934,7 +945,9 @@ re.on_application_entry("UpdateMotionFrame", function()
     local bank, motion, frame = H.get_motion()
 
     -- the fall sequence stops by itself when another motion takes over (landing, air dodge, a new strike)
-    if fall and not fall.seq.active then fall = nil end
+    if fall and not fall.sequence.active then
+        fall = nil
+    end
 
     -- not after the mod's jump or fall request: 466 may still show for an update
     local striking = action == AIR_STRIKE and bank == BANK and motion == STRIKE_MOTION
@@ -942,10 +955,14 @@ re.on_application_entry("UpdateMotionFrame", function()
     -- R1 released during 466 and no hit: fall in 190 (looped until another motion takes over).
     -- The game ends 466 at about frame 41 of its 44 and goes on with its own miss fall 467, so the
     -- fall starts at frame 40, or as soon as 467 shows (an update that skipped frame 40).
-    if striking then released = released or not r1_down() end
+    if striking then
+        released = released or not r1_down()
+    end
     local missed = released and not fall and action == AIR_STRIKE and bank == BANK
         and (motion == MISS_MOTION or (striking and frame >= STRIKE_FALL_FRAME))
-    if not striking and not missed then released, jump = false, nil end
+    if not striking and not missed then
+        released, jump = false, nil
+    end
 
     if jump and released and striking then
         H.change_action(ENEMY_STEP)
@@ -954,9 +971,15 @@ re.on_application_entry("UpdateMotionFrame", function()
         step = { lagged = lagged, started = false }
         jump, striking = nil, false
     elseif missed then
-        local dir = camera_direction()
-        fall = { start = game_frames, dir = dir, fade = (1 - dir[2]) * 90 + 30,
-            seq = H.play_motions({ { id = FALL_MOTION, start = 0, interp = 20, mode = 2, curve = 1, loop = true } }, { bank = BANK }) }
+        local direction = camera_direction()
+        fall = {
+            start = game_frames,
+            direction = direction,
+            fade = (1 - direction[2]) * 90 + 30,
+            sequence = H.play_motions(
+                { { id = FALL_MOTION, start = 0, interp = 20, mode = 2, curve = 1, loop = true } },
+                { bank = BANK }),
+        }
         released, jump = false, nil
     end
 
@@ -973,7 +996,7 @@ re.on_application_entry("UpdateMotionFrame", function()
         omni_move(math.sqrt(up * up + back * back), { 0.0, -up, -back }, 15, 120)
     elseif fall and config.fall_direction_fix then
         local speed = math.max(0, 10.0 * (1 - (game_frames - fall.start) / fall.fade))
-        omni_move(speed, fall.dir, 0, 1000)
+        omni_move(speed, fall.direction, 0, 1000)
     else
         omni_off()
     end
@@ -982,7 +1005,8 @@ end)
 -- --- Hooks ---
 
 -- the hunter's strike hits something
-sdk.hook(sdk.find_type_definition("app.cHunterWp10Handling"):get_method("doOnHit_AttackPre(app.HitInfo, System.Boolean, System.Boolean)"),
+sdk.hook(sdk.find_type_definition("app.cHunterWp10Handling")
+    :get_method("doOnHit_AttackPre(app.HitInfo, System.Boolean, System.Boolean)"),
 function(args)
     if not config.enabled then return end
     local handling = sdk.to_managed_object(args[2])
@@ -997,22 +1021,30 @@ function(args)
         if has_tag(tags, "Shell") or not has_tag(tags, "Enemy") or has_tag(tags, "Animal") then return end
     end
 
-    if enemy_step_allowed() then jump = { lagged = not released, hit_at = os.clock() } end
+    if enemy_step_allowed() then
+        jump = { lagged = not released, hit_at = os.clock() }
+    end
     insect_send, insect_recalled = true, false
 end)
 
 -- no wound hit reaction during the strike
-sdk.hook(sdk.find_type_definition("app.cHunterWeaponHandlingBase"):get_method("evHit_AttackPreProcess(app.HitInfo, System.Boolean, System.Boolean)"),
+sdk.hook(sdk.find_type_definition("app.cHunterWeaponHandlingBase")
+    :get_method("evHit_AttackPreProcess(app.HitInfo, System.Boolean, System.Boolean)"),
 function(args)
     if not config.enabled then return end
     if not (last_action == AIR_STRIKE and select(2, H.get_motion()) == STRIKE_MOTION) or fall then return end
     local handling = sdk.to_managed_object(args[2])
     if not is_local(handling) then return end
-    if not (config.disable_scar_reaction and released or config.disable_scar_reaction_lagged and not released) then return end
+    if not (config.disable_scar_reaction and released
+        or config.disable_scar_reaction_lagged and not released) then
+        return
+    end
 
     local hit_info = sdk.to_managed_object(args[3])
     local attack_data = hit_info and hit_info:get_field("<AttackData>k__BackingField")
-    if attack_data then attack_data._IsPrePointHitReaction = false end
+    if attack_data then
+        attack_data._IsPrePointHitReaction = false
+    end
 end)
 
 -- the sent kinsect hits: recall it
@@ -1024,55 +1056,70 @@ function(args)
     insect_out = false
     local recall = triple_up() and config.recall_kinsect_on_hit_tripple_up
         or not triple_up() and config.recall_kinsect_on_hit_no_tripple_up
-    if recall then H.change_insect_action(INSECT_RECALL) end
+    if recall then
+        H.change_insect_action(INSECT_RECALL)
+    end
 end)
 
 -- the kinsect got another order (also when the colab attack missed): no recall on hit
 local function clear_insect_out(args)
     if not insect_out then return end
     local insect = sdk.to_managed_object(args[2])
-    if is_local(insect) then insect_out = false end
+    if is_local(insect) then
+        insect_out = false
+    end
 end
-sdk.hook(sdk.find_type_definition("app.Wp10Insect"):get_method("requestChangeAction(ace.ACTION_ID, System.Boolean)"), clear_insect_out)
-sdk.hook(sdk.find_type_definition("app.Wp10Insect"):get_method("requestChangePassAction(ace.ACTION_ID, System.Boolean, System.Boolean, System.Single, via.vec3, System.Single, System.Boolean)"), clear_insect_out)
+sdk.hook(sdk.find_type_definition("app.Wp10Insect")
+    :get_method("requestChangeAction(ace.ACTION_ID, System.Boolean)"), clear_insect_out)
+sdk.hook(sdk.find_type_definition("app.Wp10Insect")
+    :get_method("requestChangePassAction(ace.ACTION_ID, System.Boolean, System.Boolean, System.Single, via.vec3, System.Single, System.Boolean)"),
+    clear_insect_out)
 
 -- --- UI ---
 
-local function checkbox(t, key)
+local function checkbox(text, key)
     local changed
-    changed, config[key] = imgui.checkbox(t[key] .. "###IGKS_" .. key, config[key])
+    changed, config[key] = imgui.checkbox(text[key] .. "###IGKS_" .. key, config[key])
 end
 
 re.on_draw_ui(function()
-    local t = texts[H.ui_language(config.language, texts)]
-    if not imgui.tree_node(t.title .. "###IGKinsectSlash") then return end
+    local text = texts[H.ui_language(config.language, texts)]
+    if not imgui.tree_node(text.title .. "###IGKinsectSlash") then return end
 
-    checkbox(t, "enabled")
+    checkbox(text, "enabled")
 
     local language_index = 1
-    for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
-    local changed, new_index = imgui.combo(t.language_label .. "###IGKS_language", language_index, { t.lang_auto, "English", "中文" })
-    if changed then config.language = LANGUAGE_CODES[new_index] end
+    for code_index, code in ipairs(LANGUAGE_CODES) do
+        if code == config.language then
+            language_index = code_index
+        end
+    end
+    local changed, new_index = imgui.combo(text.language_label .. "###IGKS_language", language_index,
+        { text.lang_auto, "English", "中文" })
+    if changed then
+        config.language = LANGUAGE_CODES[new_index]
+    end
 
-    checkbox(t, "trigger_on_everything")
-    checkbox(t, "unlimited_jump")
-    checkbox(t, "unlimited_strike")
-    checkbox(t, "fall_strike_chain")
-    checkbox(t, "disable_scar_reaction")
-    checkbox(t, "disable_scar_reaction_lagged")
+    checkbox(text, "trigger_on_everything")
+    checkbox(text, "unlimited_jump")
+    checkbox(text, "unlimited_strike")
+    checkbox(text, "fall_strike_chain")
+    checkbox(text, "disable_scar_reaction")
+    checkbox(text, "disable_scar_reaction_lagged")
 
-    imgui.text(t.kinsect)
-    checkbox(t, "recall_kinsect_tripple_up")
-    checkbox(t, "recall_kinsect_no_tripple_up")
-    checkbox(t, "recall_kinsect_on_hit_tripple_up")
-    checkbox(t, "recall_kinsect_on_hit_no_tripple_up")
+    imgui.text(text.kinsect)
+    checkbox(text, "recall_kinsect_tripple_up")
+    checkbox(text, "recall_kinsect_no_tripple_up")
+    checkbox(text, "recall_kinsect_on_hit_tripple_up")
+    checkbox(text, "recall_kinsect_on_hit_no_tripple_up")
 
-    imgui.text(t.movement)
-    checkbox(t, "enemy_step_direction_fix")
-    checkbox(t, "enemy_step_direction_fix_lagged")
+    imgui.text(text.movement)
+    checkbox(text, "enemy_step_direction_fix")
+    checkbox(text, "enemy_step_direction_fix_lagged")
     local changed_grace
-    changed_grace, config.release_grace = imgui.slider_int(t.release_grace .. "###IGKS_release_grace", config.release_grace, 0, RELEASE_GRACE_MAX)
-    checkbox(t, "fall_direction_fix")
+    changed_grace, config.release_grace = imgui.slider_int(text.release_grace .. "###IGKS_release_grace",
+        config.release_grace, 0, RELEASE_GRACE_MAX)
+    checkbox(text, "fall_direction_fix")
 
     imgui.tree_pop()
 end)
