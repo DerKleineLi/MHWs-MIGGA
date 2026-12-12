@@ -29,7 +29,7 @@ Line endings of the mod file are kept.
 | module | requires | gives |
 |---|---|---|
 | `core` | | `H.enum(type)`, `H.master_player()`, `H.master_hunter()` |
-| `action` | core | `H.get_action()`, `H.is_action(a)`, `H.action_name(c, i)`, `H.find_action(class, layer, nth)`, `H.change_action(a)` |
+| `action` | core | `H.get_action()`, `H.is_action(a)`, `H.action_name(c, i)`, `H.find_action(class, layer, nth)`, `H.action_names(layer)`, `H.change_action(a)` |
 | `motion` | core | `H.get_motion()`, `H.change_motion(bank, id, start, interp, mode, curve)`, `H.play_motions(steps, opts)`, `H.stop_motions()` |
 | `command` | core | `H.on_commands(fn)`, `H.command(kind, cmd)`, `H.set_command(kind, cmd, on)`, `H.find_commands(checker, button)`, `H.command_section(cmd)`, `H.command_accepted(cmd)` |
 | `insect` | core | `H.master_insect()`, `H.insect_action()`, `H.insect_action_name(c, i)`, `H.find_insect_action(class)`, `H.change_insect_action(class)` |
