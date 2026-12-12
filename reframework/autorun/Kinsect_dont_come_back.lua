@@ -437,7 +437,9 @@ local texts = {
 
 local function default_group()
     local group = {}
-    for _, attack_type in ipairs(attack_types) do group[attack_type] = 1 end
+    for _, attack_type in ipairs(attack_types) do
+        group[attack_type] = 1
+    end
     return group
 end
 
@@ -451,14 +453,16 @@ local config = {
     language = "auto",
 }
 
-local function valid_index(value, list)
-    return type(value) == "number" and value >= 1 and value <= #list and math.floor(value) == value
+local function valid_index(index, list)
+    return type(index) == "number" and index >= 1 and index <= #list and math.floor(index) == index
 end
 
 do
     local saved = json.load_file(CONFIG_FILENAME)
     if type(saved) == "table" then
-        if type(saved.enabled) == "boolean" then config.enabled = saved.enabled end
+        if type(saved.enabled) == "boolean" then
+            config.enabled = saved.enabled
+        end
         if type(saved.auto_back_time) == "number" then
             config.auto_back_time = math.max(0, math.min(200, saved.auto_back_time))
         end
@@ -471,9 +475,15 @@ do
                 end
             end
         end
-        if valid_index(saved.item_button_recall, recall_types) then config.item_button_recall = saved.item_button_recall end
-        if valid_index(saved.colab_type, colab_types) then config.colab_type = saved.colab_type end
-        if saved.language == "auto" or texts[saved.language] then config.language = saved.language end
+        if valid_index(saved.item_button_recall, recall_types) then
+            config.item_button_recall = saved.item_button_recall
+        end
+        if valid_index(saved.colab_type, colab_types) then
+            config.colab_type = saved.colab_type
+        end
+        if saved.language == "auto" or texts[saved.language] then
+            config.language = saved.language
+        end
     end
 end
 
@@ -507,7 +517,8 @@ local RECALL_ACTIONS = {
 local warned_missing = false
 
 local function insect_actions_found()
-    if H.find_insect_action(ORDER_BACK) and H.find_insect_action(JUMP_SLASH_BACK) and H.find_insect_action(AIR_IDLE) then
+    if H.find_insect_action(ORDER_BACK) and H.find_insect_action(JUMP_SLASH_BACK)
+        and H.find_insect_action(AIR_IDLE) then
         return true
     end
     if not warned_missing then
@@ -527,15 +538,19 @@ end
 local original_auto_back_time = nil
 
 local function apply_auto_back_time(insect)
-    local param = insect:get_field("_ActionParam")
-    if not param then return end
-    local current = param:get_field("_InsectAutoBackTime")
-    if original_auto_back_time == nil and type(current) == "number" then original_auto_back_time = current end
+    local action_param = insect:get_field("_ActionParam")
+    if not action_param then return end
+    local current = action_param:get_field("_InsectAutoBackTime")
+    if original_auto_back_time == nil and type(current) == "number" then
+        original_auto_back_time = current
+    end
     local target = config.auto_back_time >= AUTO_BACK_DISABLED_AT and AUTO_BACK_NEVER or config.auto_back_time
-    if not config.enabled then target = original_auto_back_time end
+    if not config.enabled then
+        target = original_auto_back_time
+    end
     if target == nil then return end
     if type(current) ~= "number" or math.abs(current - target) > 1e-4 then
-        param:set_field("_InsectAutoBackTime", target)
+        action_param:set_field("_InsectAutoBackTime", target)
     end
 end
 
@@ -544,30 +559,34 @@ end
 -- thread id -> situation name (hunter actions) or the updating kinsect action pointer
 local context = {}
 
-local function push_context(value)
-    local tid = thread.get_id()
+local function push_context(situation_or_action)
+    local thread_id = thread.get_id()
     local storage = thread.get_hook_storage()
-    storage.tid = tid
-    storage.prev = context[tid]
-    context[tid] = value
+    storage.thread_id = thread_id
+    storage.previous_context = context[thread_id]
+    context[thread_id] = situation_or_action
 end
 
 local function pop_context()
     local storage = thread.get_hook_storage()
-    if storage and storage.tid then
-        context[storage.tid] = storage.prev
+    if storage and storage.thread_id then
+        context[storage.thread_id] = storage.previous_context
     end
 end
 
 local function track_hunter_action(type_name, method_name, situation)
-    local td = sdk.find_type_definition(type_name)
-    local method = td and td:get_method(method_name)
+    local action_type = sdk.find_type_definition(type_name)
+    local method = action_type and action_type:get_method(method_name)
     if not method then
         log.warn("[Kinsect Don't Come Back] missing " .. type_name .. "." .. method_name)
         return
     end
-    sdk.hook(method, function(args) push_context(situation) end,
-        function(retval) pop_context() return retval end)
+    sdk.hook(method, function(args)
+        push_context(situation)
+    end, function(retval)
+        pop_context()
+        return retval
+    end)
 end
 
 track_hunter_action("app.Wp10Action.cHoldAttackSuper", "doUpdate()", "charged_attack")
@@ -576,37 +595,45 @@ track_hunter_action("app.Wp10Action.cAimAttack", "doEnter()", "aim_attack_start"
 track_hunter_action("app.Wp10Action.cBatonSSlash", "doEnter()", "wide_sweep")
 
 sdk.hook(sdk.find_type_definition("app.cWp10InsectActionBase"):get_method("update()"),
-    function(args) push_context(args[2]) end,
-    function(retval) pop_context() return retval end)
+    function(args)
+        push_context(args[2])
+    end,
+    function(retval)
+        pop_context()
+        return retval
+    end)
 
 -- kinsect action type -> "... end" situation (false when none)
 local insect_situation_cache = {}
 
 local function insect_situation(action)
-    local td = action:get_type_definition()
-    local name = td:get_full_name()
+    local action_type = action:get_type_definition()
+    local name = action_type:get_full_name()
     local cached = insect_situation_cache[name]
     if cached ~= nil then return cached or nil end
 
     local bases = {}
-    local t = td
-    while t and t:get_full_name() ~= "app.cWp10InsectActionBase" do
-        bases[t:get_full_name()] = true
-        t = t:get_parent_type()
+    local base_type = action_type
+    while base_type and base_type:get_full_name() ~= "app.cWp10InsectActionBase" do
+        bases[base_type:get_full_name()] = true
+        base_type = base_type:get_parent_type()
     end
     local situation = false
     for _, entry in ipairs(INSECT_END_BASES) do
-        if bases[entry[1]] then situation = entry[2] break end
+        if bases[entry[1]] then
+            situation = entry[2]
+            break
+        end
     end
     insect_situation_cache[name] = situation
     return situation or nil
 end
 
 local function current_situation()
-    local value = context[thread.get_id()]
-    if value == nil then return nil end
-    if type(value) == "string" then return value end
-    local action = sdk.to_managed_object(value)
+    local situation_or_action = context[thread.get_id()]
+    if situation_or_action == nil then return nil end
+    if type(situation_or_action) == "string" then return situation_or_action end
+    local action = sdk.to_managed_object(situation_or_action)
     return action and insect_situation(action)
 end
 
@@ -623,7 +650,8 @@ local function request_insect_action(name)
     forcing_request = false
 end
 
-sdk.hook(sdk.find_type_definition("app.Wp10Insect"):get_method("requestChangeAction(ace.ACTION_ID, System.Boolean)"),
+sdk.hook(sdk.find_type_definition("app.Wp10Insect")
+    :get_method("requestChangeAction(ace.ACTION_ID, System.Boolean)"),
 function(args)
     if forcing_request or not config.enabled then return end
     local insect = sdk.to_managed_object(args[2])
@@ -677,6 +705,7 @@ end, function(retval)
 end)
 
 -- --- Item button recall ---
+
 -- The first press while the kinsect is out (and not already flying back) only recalls it: the
 -- item button's commands are switched off for that frame, so no item is used and the weapon is
 -- not sheathed. Presses while it flies back work as usual.
@@ -686,11 +715,16 @@ H.on_commands(function()
     -- the plain press, and the press with the stick tilted (moving: it sheathes while moving)
     local item_commands = {}
     for _, checker in ipairs({ "1Trigger", "1TriggerLStick" }) do
-        for _, cmd in ipairs(H.find_commands(checker, ITEM_BUTTON)) do item_commands[#item_commands + 1] = cmd end
+        for _, command in ipairs(H.find_commands(checker, ITEM_BUTTON)) do
+            item_commands[#item_commands + 1] = command
+        end
     end
     local pressed = false
-    for _, cmd in ipairs(item_commands) do
-        if H.command("normal", cmd) then pressed = true break end
+    for _, command in ipairs(item_commands) do
+        if H.command("normal", command) then
+            pressed = true
+            break
+        end
     end
     if not pressed then return end
 
@@ -704,15 +738,16 @@ H.on_commands(function()
     else
         request_insect_action(JUMP_SLASH_BACK)
     end
-    for _, cmd in ipairs(item_commands) do
-        H.set_command("normal", cmd, false)
-        H.set_command("cancel", cmd, false)
+    for _, command in ipairs(item_commands) do
+        H.set_command("normal", command, false)
+        H.set_command("cancel", command, false)
     end
 end)
 
 -- --- Fight together timing ---
 
-sdk.hook(sdk.find_type_definition("app.Wp10Action.cWp10BatonAttackBase"):get_method("get_EnableInsectFightTogether()"),
+sdk.hook(sdk.find_type_definition("app.Wp10Action.cWp10BatonAttackBase")
+    :get_method("get_EnableInsectFightTogether()"),
 function(args)
     if not config.enabled or config.colab_type == 1 then return end
     local this = sdk.to_managed_object(args[2])
@@ -731,9 +766,9 @@ end, function(retval)
     local is_aim = get_aim()
     local player = H.master_player()
     local hunter = player and player:get_Character()
-    local wp = hunter and hunter:get_WeaponHandling()
-    if not wp then return retval end
-    local is_marking = wp:isMarkingShellEnable()
+    local weapon_handling = hunter and hunter:get_WeaponHandling()
+    if not weapon_handling then return retval end
+    local is_marking = weapon_handling:isMarkingShellEnable()
     if colab_type == "onAim" and is_aim then return sdk.to_ptr(true) end
     if colab_type == "notMarking" and not is_marking then return sdk.to_ptr(true) end
     if colab_type == "onAimAndNotMarking" and is_aim and not is_marking then return sdk.to_ptr(true) end
@@ -749,58 +784,90 @@ local function draw_combo(label, id, current_index, display_names)
 end
 
 local function option_names(list, names)
-    local out = {}
-    for i, key in ipairs(list) do out[i] = names[key] or key end
-    return out
+    local display_names = {}
+    for index, option in ipairs(list) do
+        display_names[index] = names[option] or option
+    end
+    return display_names
 end
 
 -- which situations each group shows (the others cannot happen in that state)
 local GROUP_ROWS = {
-    is_tripple_up = { "charged_attack", "aim_attack_start", "aim_attack_end", "wide_sweep", "combo_attacks_end", "helicopter_end" },
-    not_tripple_up = { "helicopter_start", "aim_attack_start", "aim_attack_end", "wide_sweep", "combo_attacks_end", "helicopter_end" },
+    is_tripple_up = {
+        "charged_attack",
+        "aim_attack_start",
+        "aim_attack_end",
+        "wide_sweep",
+        "combo_attacks_end",
+        "helicopter_end",
+    },
+    not_tripple_up = {
+        "helicopter_start",
+        "aim_attack_start",
+        "aim_attack_end",
+        "wide_sweep",
+        "combo_attacks_end",
+        "helicopter_end",
+    },
 }
 
-local function draw_group(t, group)
-    if not imgui.tree_node(t[group] .. "###KDCB" .. group) then return end
-    local names = option_names(speed_types, t.speed)
+local function draw_group(text, group)
+    if not imgui.tree_node(text[group] .. "###KDCB" .. group) then return end
+    local speed_names = option_names(speed_types, text.speed)
     for _, situation in ipairs(GROUP_ROWS[group]) do
-        local _, value = draw_combo(t[situation], group .. situation, config[group][situation], names)
-        config[group][situation] = value
+        local _, speed_index = draw_combo(text[situation], group .. situation, config[group][situation],
+            speed_names)
+        config[group][situation] = speed_index
     end
     imgui.tree_pop()
 end
 
 re.on_draw_ui(function()
-    local t = texts[H.ui_language(config.language, texts)]
-    if not imgui.tree_node(t.title .. "###KDCBMain") then return end
+    local text = texts[H.ui_language(config.language, texts)]
+    if not imgui.tree_node(text.title .. "###KDCBMain") then return end
 
     local changed
-    changed, config.enabled = imgui.checkbox(t.enabled .. "##KDCBenabled", config.enabled)
+    changed, config.enabled = imgui.checkbox(text.enabled .. "##KDCBenabled", config.enabled)
     if changed then
         local insect = H.master_insect()
-        if insect then pcall(apply_auto_back_time, insect) end
+        if insect then
+            pcall(apply_auto_back_time, insect)
+        end
     end
 
-    local language_names = { t.lang_auto, "English", "中文" }
+    local language_names = { text.lang_auto, "English", "中文" }
     local language_index = 1
-    for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
+    for code_index, code in ipairs(LANGUAGE_CODES) do
+        if code == config.language then
+            language_index = code_index
+        end
+    end
     local new_index
-    changed, new_index = draw_combo(t.language_label, "language", language_index, language_names)
-    if changed then config.language = LANGUAGE_CODES[new_index] end
+    changed, new_index = draw_combo(text.language_label, "language", language_index, language_names)
+    if changed then
+        config.language = LANGUAGE_CODES[new_index]
+    end
 
-    changed, config.item_button_recall = draw_combo(t.item_button_recall, "recall", config.item_button_recall, option_names(recall_types, t.recall))
-    if config.item_button_recall ~= 1 then imgui.text(t.item_button_hint) end
-    changed, config.colab_type = draw_combo(t.colab_type, "colab", config.colab_type, option_names(colab_types, t.colab))
+    changed, config.item_button_recall = draw_combo(text.item_button_recall, "recall", config.item_button_recall,
+        option_names(recall_types, text.recall))
+    if config.item_button_recall ~= 1 then
+        imgui.text(text.item_button_hint)
+    end
+    changed, config.colab_type = draw_combo(text.colab_type, "colab", config.colab_type,
+        option_names(colab_types, text.colab))
 
-    changed, config.auto_back_time = imgui.drag_float(t.auto_back_time .. "##KDCBautoback", config.auto_back_time, 0.1, 0, 200, "%.2f")
+    changed, config.auto_back_time = imgui.drag_float(text.auto_back_time .. "##KDCBautoback",
+        config.auto_back_time, 0.1, 0, 200, "%.2f")
     if changed then
         local insect = H.master_insect()
-        if insect then pcall(apply_auto_back_time, insect) end
+        if insect then
+            pcall(apply_auto_back_time, insect)
+        end
     end
-    imgui.text(t.auto_back_hint)
+    imgui.text(text.auto_back_hint)
 
-    draw_group(t, "is_tripple_up")
-    draw_group(t, "not_tripple_up")
+    draw_group(text, "is_tripple_up")
+    draw_group(text, "not_tripple_up")
 
     imgui.tree_pop()
 end)
