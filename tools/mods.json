@@ -1,7 +1,6 @@
 {
   "_comment": "Each mod in the repo = one Fluffy Mod Manager entry (Mods\\<fluffy>). 'files' are managed by Fluffy; 'presets' are copied to the game's data dir only if missing (use -Force to overwrite) and are never part of the Fluffy entry.",
   "mods": [
-    { "id": "weapon_caching",   "fluffy": "Weapon_Caching",               "files": ["reframework/autorun/!weapon_caching.lua"] },
     { "id": "everparry",        "fluffy": "EverParry",                    "files": ["reframework/autorun/EverParry.lua"],
       "presets": ["reframework/data/EverParryPresets/IG_better_offset.json"] },
     { "id": "hh_music",         "fluffy": "Hunting_Horn_Customize_Music", "files": ["reframework/autorun/HH_customize_music.lua"] },
