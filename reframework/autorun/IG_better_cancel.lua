@@ -611,6 +611,8 @@ end
 end
 -- #end helpers
 
+-- --- Config ---
+
 local CONFIG_FILENAME = "IG_better_cancel.json"
 local LANGUAGE_CODES = { "auto", "en", "zh" }
 
@@ -741,14 +743,18 @@ do
     local saved = json.load_file(CONFIG_FILENAME)
     if type(saved) == "table" then
         for _, key in ipairs(OPTION_KEYS) do
-            if type(saved[key]) == "boolean" then config[key] = saved[key] end
+            if type(saved[key]) == "boolean" then
+                config[key] = saved[key]
+            end
         end
         for key, range in pairs(SLIDERS) do
             if type(saved[key]) == "number" then
                 config[key] = math.max(range[1], math.min(range[2], math.floor(saved[key] + 0.5)))
             end
         end
-        if saved.language == "auto" or texts[saved.language] then config.language = saved.language end
+        if saved.language == "auto" or texts[saved.language] then
+            config.language = saved.language
+        end
     end
 end
 
@@ -758,41 +764,65 @@ end)
 
 -- --- Game data ---
 
-local F = H.cancel_flags("app.motion_track.Wp10Cancel")
+local CANCEL_FLAGS = H.cancel_flags("app.motion_track.Wp10Cancel")
 local COMMON_DODGE = H.cancel_flags("app.motion_track.HunterCommonCancel").Dodge
-if F.Dodge == nil or F.JUMP == nil then log.error("[IG Better Cancel] cancel flags not found, cancel options are off") end
+if CANCEL_FLAGS.Dodge == nil or CANCEL_FLAGS.JUMP == nil then
+    log.error("[IG Better Cancel] cancel flags not found, cancel options are off")
+end
 -- flags of the ground attacks and of the air actions
-local GROUND = { F.ATTACK_00_COMBO, F.ATTACK_01_COMBO, F.BATON_MARKING, F.AIM_ATTACK, F.INSECT_ORDER }
-local AIR = { F.AIR_ATTACK, F.AIR_DODGE, F.CHARGE }
+local GROUND = {
+    CANCEL_FLAGS.ATTACK_00_COMBO,
+    CANCEL_FLAGS.ATTACK_01_COMBO,
+    CANCEL_FLAGS.BATON_MARKING,
+    CANCEL_FLAGS.AIM_ATTACK,
+    CANCEL_FLAGS.INSECT_ORDER,
+}
+local AIR = { CANCEL_FLAGS.AIR_ATTACK, CANCEL_FLAGS.AIR_DODGE, CANCEL_FLAGS.CHARGE }
 local GROUND_SET = {}
-for _, flag in ipairs(GROUND) do GROUND_SET[flag] = true end
+for _, flag in ipairs(GROUND) do
+    GROUND_SET[flag] = true
+end
 
-local A = "app.Wp10Action."
+local WP10_ACTION = "app.Wp10Action."
 local DODGES = {
-    [A .. "cDodge"] = true, [A .. "cDodgeFront"] = true, [A .. "cDodgeBack"] = true,
-    [A .. "cDodgeLeft"] = true, [A .. "cDodgeRight"] = true,
+    [WP10_ACTION .. "cDodge"] = true,
+    [WP10_ACTION .. "cDodgeFront"] = true,
+    [WP10_ACTION .. "cDodgeBack"] = true,
+    [WP10_ACTION .. "cDodgeLeft"] = true,
+    [WP10_ACTION .. "cDodgeRight"] = true,
     ["app.PlayerCommonAction.cDodge"] = true, -- sheathed
 }
 -- a roll and the moves it turns into when the stick is held: the next roll counts from the roll's
 -- start through them (pressing on, the roll turns into these around its 30th frame)
-local C = "app.PlayerCommonAction."
+local COMMON_ACTION = "app.PlayerCommonAction."
 local IN_ROLL = {
-    [A .. "cDodgeToMove"] = true, [A .. "cDodgeTurn180ToMove"] = true,
+    [WP10_ACTION .. "cDodgeToMove"] = true,
+    [WP10_ACTION .. "cDodgeTurn180ToMove"] = true,
 }
-for name in pairs(DODGES) do IN_ROLL[name] = true end
-local SHEATHED_ROLL = { [C .. "cDodge"] = true, [C .. "cDodgeToRun"] = true, [C .. "cDodgeToDash"] = true }
-local FOCUS_STRIKES = { [A .. "cAimAttack"] = true, [A .. "cAimAttackAir"] = true, [A .. "cAimAttackHitAir"] = true }
-local AIR_MARKING = A .. "cBatonMarkingAir"
-local AIR_SHOT_MARKING = A .. "cGunShotAir"
-local WALL_JUMP_OFF = A .. "cWallGrabToJump"
-local WALL_SLASH_OFF = A .. "cWallDashToFallSlash"
-local FALL = A .. "cFall"
-local LANDING = A .. "cSelfJumpLand"
-local LANDING_TO_MOVE = A .. "cSelfJumpLandToMove"
-local MOVE = A .. "cMove"
-local IDLE = A .. "cIdle"
-local STAND_UP_TO_MOVE = A .. "cDownFaceDownToMove"
-local STAND_UP = A .. "cDownFaceDownStandUp"
+for name in pairs(DODGES) do
+    IN_ROLL[name] = true
+end
+local SHEATHED_ROLL = {
+    [COMMON_ACTION .. "cDodge"] = true,
+    [COMMON_ACTION .. "cDodgeToRun"] = true,
+    [COMMON_ACTION .. "cDodgeToDash"] = true,
+}
+local FOCUS_STRIKES = {
+    [WP10_ACTION .. "cAimAttack"] = true,
+    [WP10_ACTION .. "cAimAttackAir"] = true,
+    [WP10_ACTION .. "cAimAttackHitAir"] = true,
+}
+local AIR_MARKING = WP10_ACTION .. "cBatonMarkingAir"
+local AIR_SHOT_MARKING = WP10_ACTION .. "cGunShotAir"
+local WALL_JUMP_OFF = WP10_ACTION .. "cWallGrabToJump"
+local WALL_SLASH_OFF = WP10_ACTION .. "cWallDashToFallSlash"
+local FALL = WP10_ACTION .. "cFall"
+local LANDING = WP10_ACTION .. "cSelfJumpLand"
+local LANDING_TO_MOVE = WP10_ACTION .. "cSelfJumpLandToMove"
+local MOVE = WP10_ACTION .. "cMove"
+local IDLE = WP10_ACTION .. "cIdle"
+local STAND_UP_TO_MOVE = WP10_ACTION .. "cDownFaceDownToMove"
+local STAND_UP = WP10_ACTION .. "cDownFaceDownStandUp"
 local INSECT_CATCH = "app.Wp10SubAction.cInsectCatchGesture"
 
 -- frames after the start of the action before every flag opens (air marking option)
@@ -809,13 +839,13 @@ local AIR_MARKING_PRE_FRAMES = 30 -- the pre-input part opens this much earlier
 local AIR_STRIKE_MOTION = 466
 local AIR_STRIKE_BACK_JUMP = 467
 local AIR_STRIKE_MISS_FRAMES = 10
-local AIR_FOCUS_STRIKE = A .. "cAimAttackAir"
-local AIR_DODGE_ACTION = A .. "cAirDodge"
+local AIR_FOCUS_STRIKE = WP10_ACTION .. "cAimAttackAir"
+local AIR_DODGE_ACTION = WP10_ACTION .. "cAirDodge"
 local DODGE_BUTTON = 7 -- button index of dodge in the input commands
 local WALL_JUMP_OFF_FRAMES = 3 -- Air Imba waits this long in the wall jump off
 
 -- Branch tables of app.Wp10_Export (generated by the game, named by GUID)
-local EXPORT = sdk.find_type_definition("app.Wp10_Export")
+local EXPORT_TYPE = sdk.find_type_definition("app.Wp10_Export")
 local TABLES = {
     root = "table_dca14e16_fa0d_4740_b396_0a7b7bb32b81", -- every frame
     jump = "table_fdc831e9_0152_308f_acd9_64514e5c9253", -- air actions
@@ -829,11 +859,13 @@ local TABLES = {
     charge_ground = "table_1b083206_ef21_5712_8dcc_3c7089611271",
     focus_strike_ground = "table_e524853b_ed29_76d8_0a81_b2ec4486e05b",
 }
-local TABLE_ARGS = "(ace.btable.cCommandWork, ace.btable.cOperatorWork)"
+local TABLE_PARAMETERS = "(ace.btable.cCommandWork, ace.btable.cOperatorWork)"
 
 local function table_method(key)
-    local method = EXPORT and EXPORT:get_method(TABLES[key] .. TABLE_ARGS)
-    if not method then log.error("[IG Better Cancel] branch table not found: " .. key .. " " .. TABLES[key]) end
+    local method = EXPORT_TYPE and EXPORT_TYPE:get_method(TABLES[key] .. TABLE_PARAMETERS)
+    if not method then
+        log.error("[IG Better Cancel] branch table not found: " .. key .. " " .. TABLES[key])
+    end
     return method
 end
 
@@ -853,22 +885,26 @@ local strike_back_jump = false -- the miss plays the game's back jump: its own f
 local force_cancel = false -- every cancel part open (Air Imba, air marking)
 local force_pre = false -- every pre-input part open (air marking)
 local in_charge = false -- the charge table ran in the last pass (holding a charge)
-local ground_both_prev = false
+local ground_both_previous = false
 local ground_both_start = 0.0
 
-local function frames_in_action() return game_frames - action_start end
+local function frames_in_action()
+    return game_frames - action_start
+end
 
 -- a roll starting, also one roll into the same roll class (sheathed rolls are all
 -- PlayerCommonAction.cDodge, which the per-frame name check and the glaive's tables never see)
 for name in pairs(DODGES) do
-    local td = sdk.find_type_definition(name)
-    local method = td and td:get_method("doEnter()")
+    local dodge_type = sdk.find_type_definition(name)
+    local method = dodge_type and dodge_type:get_method("doEnter()")
     if method and method:get_declaring_type():get_full_name() == name then
         sdk.hook(method, function(args)
             if not active or not hunter then return end
             local this = sdk.to_managed_object(args[2])
-            local chara = this and this:get_Chara()
-            if chara and chara:get_address() == hunter:get_address() then dodge_start = game_frames end
+            local character = this and this:get_Chara()
+            if character and character:get_address() == hunter:get_address() then
+                dodge_start = game_frames
+            end
         end)
     end
 end
@@ -892,30 +928,32 @@ end
 -- the mod's answer for a flag, nil = the game's
 local function flag_rule(flag, pre)
     local answer = nil
-    if flag == F.Dodge and config.dodge then
+    if flag == CANCEL_FLAGS.Dodge and config.dodge then
         if IN_ROLL[action] then
             answer = dodge_rule(pre, H.cancel_open(flag, true) or any_open(GROUND, true))
         else
             answer = config.dodge_imba or H.cancel_open(flag, pre) or any_open(GROUND, pre)
         end
-    elseif flag == F.JUMP and config.jump then
+    elseif flag == CANCEL_FLAGS.JUMP and config.jump then
         answer = H.cancel_open(flag, pre) or any_open(GROUND, pre)
     elseif config.ground_attacks and GROUND_SET[flag] then
         answer = any_open(GROUND, pre)
-    elseif config.ground_attacks and flag == F.CHARGE then
+    elseif config.ground_attacks and flag == CANCEL_FLAGS.CHARGE then
         answer = H.cancel_open(flag, pre) or any_open(GROUND, pre)
     end
 
-    if strike_missed and (flag == F.AIR_DODGE or flag == F.AIR_ATTACK or flag == F.CHARGE or flag == F.BATON_MARKING) then
+    if strike_missed and (flag == CANCEL_FLAGS.AIR_DODGE or flag == CANCEL_FLAGS.AIR_ATTACK
+        or flag == CANCEL_FLAGS.CHARGE or flag == CANCEL_FLAGS.BATON_MARKING) then
         return pre or strike_miss_open
     end
 
     if in_air then
-        if flag == F.AIR_DODGE and (config.air or config.infinite_air_dodge) then
+        if flag == CANCEL_FLAGS.AIR_DODGE and (config.air or config.infinite_air_dodge) then
             answer = any_open(AIR, pre)
-        elseif config.air and (flag == F.AIR_ATTACK or flag == F.CHARGE or flag == F.BATON_MARKING) then
+        elseif config.air and (flag == CANCEL_FLAGS.AIR_ATTACK or flag == CANCEL_FLAGS.CHARGE
+            or flag == CANCEL_FLAGS.BATON_MARKING) then
             answer = any_open(AIR, pre)
-        elseif flag == F.StepUp and config.easier_stabbing_on_wall and not pre then
+        elseif flag == CANCEL_FLAGS.StepUp and config.easier_stabbing_on_wall and not pre then
             answer = any_open(AIR, false)
         end
     end
@@ -930,45 +968,52 @@ end
 
 -- Move: both combo flags open (after the rules), held for move_delay frames
 local function ground_both()
-    local both = final_open(F.ATTACK_00_COMBO, false) and final_open(F.ATTACK_01_COMBO, false)
-    if not config.dodge then both = both and H.cancel_open(F.Dodge, false) end
-    if not config.jump then both = both and H.cancel_open(F.JUMP, false) end
-    if not config.ground_attacks then both = both and H.cancel_open(F.AIM_ATTACK, false) end
+    local both = final_open(CANCEL_FLAGS.ATTACK_00_COMBO, false)
+        and final_open(CANCEL_FLAGS.ATTACK_01_COMBO, false)
+    if not config.dodge then
+        both = both and H.cancel_open(CANCEL_FLAGS.Dodge, false)
+    end
+    if not config.jump then
+        both = both and H.cancel_open(CANCEL_FLAGS.JUMP, false)
+    end
+    if not config.ground_attacks then
+        both = both and H.cancel_open(CANCEL_FLAGS.AIM_ATTACK, false)
+    end
     return both
 end
 
 local function move_rule()
-    if in_charge and not H.cancel_open(F.ATTACK_00_COMBO, true) then return nil end
-    if H.cancel_open(F.Move, false) then return nil end
-    return ground_both_prev and game_frames - ground_both_start >= config.move_delay
+    if in_charge and not H.cancel_open(CANCEL_FLAGS.ATTACK_00_COMBO, true) then return nil end
+    if H.cancel_open(CANCEL_FLAGS.Move, false) then return nil end
+    return ground_both_previous and game_frames - ground_both_start >= config.move_delay
 end
 
-H.on_cancel(function(q)
+H.on_cancel(function(question)
     if not active then return nil end
     -- the flags are Wp10Cancel numbers: leave common-track questions (sheathed, items) alone,
     -- except the sheathed roll's next roll
-    if not q.weapon then
-        if config.dodge and COMMON_DODGE and q.index == COMMON_DODGE and SHEATHED_ROLL[action] then
+    if not question.weapon then
+        if config.dodge and COMMON_DODGE and question.index == COMMON_DODGE and SHEATHED_ROLL[action] then
             -- no attack pre-input to follow when sheathed: a press anywhere in the roll waits
-            return dodge_rule(q.pre, true)
+            return dodge_rule(question.pre, true)
         end
         return nil
     end
-    if q.pre and force_pre then return true end
-    if not q.pre and force_cancel then return true end
-    if q.index == F.Move and config.move and not q.pre then return move_rule() end
-    return flag_rule(q.index, q.pre)
+    if question.pre and force_pre then return true end
+    if not question.pre and force_cancel then return true end
+    if question.index == CANCEL_FLAGS.Move and config.move and not question.pre then return move_rule() end
+    return flag_rule(question.index, question.pre)
 end)
 
 -- --- Per frame ---
 
 local motion_component, motion_owner = nil, nil
 local function base_motion_id()
-    local object = hunter:get_GameObject()
-    if not object then return nil end
-    if motion_owner ~= object:get_address() then
-        motion_component = object:getComponent(sdk.typeof("via.motion.Motion"))
-        motion_owner = object:get_address()
+    local game_object = hunter:get_GameObject()
+    if not game_object then return nil end
+    if motion_owner ~= game_object:get_address() then
+        motion_component = game_object:getComponent(sdk.typeof("via.motion.Motion"))
+        motion_owner = game_object:get_address()
     end
     local layer = motion_component and motion_component:getLayer(0)
     return layer and layer:get_MotionID()
@@ -977,16 +1022,17 @@ end
 local strike_miss_start = nil -- game frame the air focus strike ended without a hit
 
 local function update_force()
-    local t = frames_in_action()
-    force_cancel = config.air_imba and in_air and not (action == WALL_JUMP_OFF and t <= WALL_JUMP_OFF_FRAMES)
+    local frames = frames_in_action()
+    force_cancel = config.air_imba and in_air
+        and not (action == WALL_JUMP_OFF and frames <= WALL_JUMP_OFF_FRAMES)
     force_pre = false
     if config.air_motion_after_air_marking then
         if action == AIR_SHOT_MARKING then
-            force_cancel = force_cancel or t > AIR_SHOT_MARKING_FRAMES
-            force_pre = t + AIR_MARKING_PRE_FRAMES > AIR_SHOT_MARKING_FRAMES
+            force_cancel = force_cancel or frames > AIR_SHOT_MARKING_FRAMES
+            force_pre = frames + AIR_MARKING_PRE_FRAMES > AIR_SHOT_MARKING_FRAMES
         elseif action == AIR_MARKING then
-            force_cancel = force_cancel or t > AIR_MARKING_FRAMES
-            force_pre = t + AIR_MARKING_PRE_FRAMES > AIR_MARKING_FRAMES
+            force_cancel = force_cancel or frames > AIR_MARKING_FRAMES
+            force_pre = frames + AIR_MARKING_PRE_FRAMES > AIR_MARKING_FRAMES
         end
     end
     -- a miss: 466 was seen in this strike and has ended (the layer may show the jump motion for
@@ -1016,7 +1062,9 @@ local function fix_held_charge()
     local weapon = hunter:get_WeaponHandling()
     if not weapon or weapon:get_field("IsOnceReleaseCharge") or not weapon:get_IsRed() then return end
     local hold = H.find_commands("1Keep", 1)[1] -- the charge button held
-    if hold and H.command("keep", hold) then weapon:set_field("IsOnceReleaseCharge", true) end
+    if hold and H.command("keep", hold) then
+        weapon:set_field("IsOnceReleaseCharge", true)
+    end
 end
 
 -- Unlimited air focus strikes / enemy steps: the actions raise the glaive's counts themselves
@@ -1026,7 +1074,9 @@ local ENEMY_STEP_LIMIT = 3
 local function hold_count(field, limit)
     local weapon = hunter:get_WeaponHandling()
     local ok, count = pcall(weapon and weapon.get_field, weapon, field) -- nil if a version lacks it
-    if ok and type(count) == "number" and count >= limit then weapon:set_field(field, limit - 1) end
+    if ok and type(count) == "number" and count >= limit then
+        weapon:set_field(field, limit - 1)
+    end
 end
 
 re.on_application_entry("UpdateMotionFrame", function()
@@ -1043,20 +1093,30 @@ re.on_application_entry("UpdateMotionFrame", function()
     if name ~= action then
         action = name
         action_start = game_frames
-        if DODGES[name] then dodge_start = game_frames end
+        if DODGES[name] then
+            dodge_start = game_frames
+        end
     end
 
     local wall_off = action == WALL_JUMP_OFF or action == WALL_SLASH_OFF
     in_air = wall_off or (hunter:get_StandState() == 1 and not hunter:get_Landed())
     update_force()
-    if config.charge_on_red then fix_held_charge() end
-    if config.unlimited_air_focus_strike then hold_count("_AirAimAttackCount", AIR_FOCUS_STRIKE_LIMIT) end
-    if config.unlimited_enemy_step then hold_count("_EmStepCount", ENEMY_STEP_LIMIT) end
+    if config.charge_on_red then
+        fix_held_charge()
+    end
+    if config.unlimited_air_focus_strike then
+        hold_count("_AirAimAttackCount", AIR_FOCUS_STRIKE_LIMIT)
+    end
+    if config.unlimited_enemy_step then
+        hold_count("_EmStepCount", ENEMY_STEP_LIMIT)
+    end
 
     if config.move then
         local both = ground_both()
-        if both and not ground_both_prev then ground_both_start = game_frames end
-        ground_both_prev = both
+        if both and not ground_both_previous then
+            ground_both_start = game_frames
+        end
+        ground_both_previous = both
     end
 end)
 
@@ -1070,8 +1130,11 @@ H.on_commands(function()
     end
     -- in the back jump a press counts from the game's own pre-input window
     if not dodge_pending and (strike_missed or any_open(AIR, true)) then
-        for _, cmd in ipairs(H.find_commands("1Trigger", DODGE_BUTTON)) do
-            if H.command("normal", cmd) then dodge_pending = true break end
+        for _, command in ipairs(H.find_commands("1Trigger", DODGE_BUTTON)) do
+            if H.command("normal", command) then
+                dodge_pending = true
+                break
+            end
         end
     end
     if dodge_pending and strike_miss_open then
@@ -1083,9 +1146,9 @@ end)
 
 -- --- Branch tables ---
 
-local function is_local_work(arg)
+local function is_local_work(work_pointer)
     if not active then return false end
-    local work = sdk.to_managed_object(arg)
+    local work = sdk.to_managed_object(work_pointer)
     if not work then return false end
     local ok, character = pcall(work.get_field, work, "_Character")
     return ok and character ~= nil and hunter ~= nil and character:get_address() == hunter:get_address()
@@ -1097,7 +1160,9 @@ local pass = nil
 local function wants_jump_table(current)
     if not in_air then return false end
     if config.air_imba then return true end
-    if config.air_motion_after_air_marking and (current == AIR_MARKING or current == AIR_SHOT_MARKING) then return true end
+    if config.air_motion_after_air_marking and (current == AIR_MARKING or current == AIR_SHOT_MARKING) then
+        return true
+    end
     return config.air_motion_after_air_focus_strike and FOCUS_STRIKES[current] == true
 end
 
@@ -1116,8 +1181,12 @@ if root_method then
         local work = sdk.to_managed_object(args[3])
         if work:call("get_ExecuteMode") == PREPARE_ACTION then
             action_start = game_frames
-            if DODGES[current] then dodge_start = game_frames end
-            if current == action then update_force() end -- this frame's update used the old start
+            if DODGES[current] then
+                dodge_start = game_frames
+            end
+            if current == action then
+                update_force() -- this frame's update used the old start
+            end
         end
         pass = {
             this = sdk.to_managed_object(args[2]),
@@ -1129,13 +1198,14 @@ if root_method then
             jump_ran = current == FALL,
         }
     end, function(retval)
-        local p = pass
-        if not p then return retval end
-        if p.run_jump and not p.wall_climb and not p.jump_ran then
+        local root_pass = pass
+        if not root_pass then return retval end
+        if root_pass.run_jump and not root_pass.wall_climb and not root_pass.jump_ran then
             -- the jump table hook marks it as run
-            pcall(p.this.call, p.this, TABLES.jump .. TABLE_ARGS, p.command, p.operator)
+            pcall(root_pass.this.call, root_pass.this, TABLES.jump .. TABLE_PARAMETERS,
+                root_pass.command, root_pass.operator)
         end
-        in_charge = p.charge == true
+        in_charge = root_pass.charge == true
         pass = nil
         return retval
     end)
@@ -1167,7 +1237,9 @@ local function mark_pass(key, field)
     local method = table_method(key)
     if not method then return end
     sdk.hook(method, function(args)
-        if pass and is_local_work(args[3]) then pass[field] = true end
+        if pass and is_local_work(args[3]) then
+            pass[field] = true
+        end
     end)
 end
 mark_pass("charge", "charge")
@@ -1180,20 +1252,24 @@ local function replace_by_jump(key, wanted)
     sdk.hook(method, function(args)
         if not wanted() or not is_local_work(args[3]) then return end
         local this = sdk.to_managed_object(args[2])
-        local ok, result = pcall(this.call, this, TABLES.jump .. TABLE_ARGS,
+        local ok, branch_taken = pcall(this.call, this, TABLES.jump .. TABLE_PARAMETERS,
             sdk.to_managed_object(args[3]), sdk.to_managed_object(args[4]))
-        thread.get_hook_storage().replaced = { result = ok and result == true }
+        thread.get_hook_storage().replaced = { branch_taken = ok and branch_taken == true }
         return sdk.PreHookResult.SKIP_ORIGINAL
     end, function(retval)
         local storage = thread.get_hook_storage()
         local replaced = storage and storage.replaced
         if not replaced then return retval end
         storage.replaced = nil
-        return sdk.to_ptr(replaced.result and 1 or 0)
+        return sdk.to_ptr(replaced.branch_taken and 1 or 0)
     end)
 end
-replace_by_jump("air_dodge", function() return config.infinite_air_dodge or config.air_imba end)
-replace_by_jump("on_wall", function() return config.air_motion_on_wall end)
+replace_by_jump("air_dodge", function()
+    return config.infinite_air_dodge or config.air_imba
+end)
+replace_by_jump("on_wall", function()
+    return config.air_motion_on_wall
+end)
 
 -- Ground Attacks: the ground move table also from the charge and focus strike tables, once per pass
 local ground_move_method = table_method("ground_move")
@@ -1220,7 +1296,8 @@ for _, key in ipairs({ "charge_ground", "focus_strike_ground" }) do
         sdk.hook(method, function(args)
             if not config.ground_attacks or not is_local_work(args[3]) then return end
             local this = sdk.to_managed_object(args[2])
-            pcall(this.call, this, TABLES.ground_move .. TABLE_ARGS, sdk.to_managed_object(args[3]), sdk.to_managed_object(args[4]))
+            pcall(this.call, this, TABLES.ground_move .. TABLE_PARAMETERS,
+                sdk.to_managed_object(args[3]), sdk.to_managed_object(args[4]))
         end)
     end
 end
@@ -1256,8 +1333,8 @@ function(args)
     local requester = sdk.to_managed_object(args[2])
     if not requester or requester:get_address() ~= hunter:get_address() then return end
     local layer = sdk.to_int64(args[3]) & 0xffffffff
-    local id = sdk.to_valuetype(args[4], "ace.ACTION_ID")
-    local name = H.action_name(id:get_field("_Category"), id:get_field("_Index"), layer)
+    local action_id = sdk.to_valuetype(args[4], "ace.ACTION_ID")
+    local name = H.action_name(action_id:get_field("_Category"), action_id:get_field("_Index"), layer)
 
     if layer == H.LAYER_SUB then
         if config.skip_kinsect_catch and name == INSECT_CATCH then return sdk.PreHookResult.SKIP_ORIGINAL end
@@ -1270,9 +1347,15 @@ function(args)
     end
 
     local replacement = nil
-    if config.skip_stand_up and name == STAND_UP_TO_MOVE then replacement = MOVE end
-    if config.skip_stand_up and name == STAND_UP then replacement = IDLE end
-    if config.skip_land_up and name == LANDING_TO_MOVE then replacement = MOVE end
+    if config.skip_stand_up and name == STAND_UP_TO_MOVE then
+        replacement = MOVE
+    end
+    if config.skip_stand_up and name == STAND_UP then
+        replacement = IDLE
+    end
+    if config.skip_land_up and name == LANDING_TO_MOVE then
+        replacement = MOVE
+    end
     if replacement then
         replacing = true
         H.change_action(replacement)
@@ -1281,67 +1364,79 @@ function(args)
     end
 
     -- Air Imba: an action started from the air keeps its ground part (no landing over it)
-    if force_cancel and name ~= LANDING then skip_next_landing = true end
+    if force_cancel and name ~= LANDING then
+        skip_next_landing = true
+    end
 end)
 
 -- --- UI ---
 
-local function checkbox(t, key)
+local function checkbox(text, key)
     local changed
-    changed, config[key] = imgui.checkbox(t[key] .. "###IGBC_" .. key, config[key])
+    changed, config[key] = imgui.checkbox(text[key] .. "###IGBC_" .. key, config[key])
 end
 
-local function slider(t, key)
+local function slider(text, key)
     local changed
-    changed, config[key] = imgui.slider_int(t[key] .. "###IGBC_" .. key, config[key], SLIDERS[key][1], SLIDERS[key][2])
+    changed, config[key] = imgui.slider_int(text[key] .. "###IGBC_" .. key, config[key],
+        SLIDERS[key][1], SLIDERS[key][2])
 end
 
 re.on_draw_ui(function()
-    local t = texts[H.ui_language(config.language, texts)]
-    if not imgui.tree_node(t.title .. "###IGBetterCancel") then return end
+    local text = texts[H.ui_language(config.language, texts)]
+    if not imgui.tree_node(text.title .. "###IGBetterCancel") then return end
 
-    checkbox(t, "enabled")
+    checkbox(text, "enabled")
 
     local language_index = 1
-    for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
-    local changed, new_index = imgui.combo(t.language_label .. "###IGBC_language", language_index, { t.lang_auto, "English", "中文" })
-    if changed then config.language = LANGUAGE_CODES[new_index] end
-
-    imgui.text(t.ground)
-    checkbox(t, "move")
-    if config.move then slider(t, "move_delay") end
-    checkbox(t, "dodge")
-    if config.dodge then
-        slider(t, "dodge_delay")
-        checkbox(t, "dodge_imba")
+    for index, code in ipairs(LANGUAGE_CODES) do
+        if code == config.language then
+            language_index = index
+        end
     end
-    checkbox(t, "jump")
-    checkbox(t, "ground_attacks")
+    local changed, new_index = imgui.combo(text.language_label .. "###IGBC_language", language_index,
+        { text.lang_auto, "English", "中文" })
+    if changed then
+        config.language = LANGUAGE_CODES[new_index]
+    end
 
-    imgui.text(t.air)
+    imgui.text(text.ground)
+    checkbox(text, "move")
+    if config.move then
+        slider(text, "move_delay")
+    end
+    checkbox(text, "dodge")
+    if config.dodge then
+        slider(text, "dodge_delay")
+        checkbox(text, "dodge_imba")
+    end
+    checkbox(text, "jump")
+    checkbox(text, "ground_attacks")
+
+    imgui.text(text.air)
     local _
-    _, config.air = imgui.checkbox(t.air_actions .. "###IGBC_air", config.air)
-    checkbox(t, "air_imba")
-    checkbox(t, "infinite_air_dodge")
-    checkbox(t, "unlimited_enemy_step")
-    checkbox(t, "air_motion_after_air_focus_strike")
-    checkbox(t, "unlimited_air_focus_strike")
-    checkbox(t, "air_motion_after_air_marking")
+    _, config.air = imgui.checkbox(text.air_actions .. "###IGBC_air", config.air)
+    checkbox(text, "air_imba")
+    checkbox(text, "infinite_air_dodge")
+    checkbox(text, "unlimited_enemy_step")
+    checkbox(text, "air_motion_after_air_focus_strike")
+    checkbox(text, "unlimited_air_focus_strike")
+    checkbox(text, "air_motion_after_air_marking")
 
-    imgui.text(t.charge)
-    checkbox(t, "charge_on_red")
+    imgui.text(text.charge)
+    checkbox(text, "charge_on_red")
 
-    imgui.text(t.kinsect)
-    checkbox(t, "always_recall_kinsect")
+    imgui.text(text.kinsect)
+    checkbox(text, "always_recall_kinsect")
 
-    imgui.text(t.wall)
-    checkbox(t, "easier_stabbing_on_wall")
-    checkbox(t, "air_motion_on_wall")
+    imgui.text(text.wall)
+    checkbox(text, "easier_stabbing_on_wall")
+    checkbox(text, "air_motion_on_wall")
 
-    if imgui.tree_node(t.fixed .. "###IGBC_fixed") then
-        checkbox(t, "skip_kinsect_catch")
-        checkbox(t, "skip_stand_up")
-        checkbox(t, "skip_land_up")
+    if imgui.tree_node(text.fixed .. "###IGBC_fixed") then
+        checkbox(text, "skip_kinsect_catch")
+        checkbox(text, "skip_stand_up")
+        checkbox(text, "skip_land_up")
         imgui.tree_pop()
     end
 
