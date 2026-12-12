@@ -1205,16 +1205,35 @@ local function register_shell(shoot_args)
 end
 
 -- did the motion pass start_frame since the last update? A new motion, or the same one started
--- again (its frame went back), counts from before its first frame.
+-- again, counts from before its first frame. Only a clear step back is a new start: in Ascendance
+-- hit stop sets the frame back a little on each hit (46.2 -> 46.0), which fired a segment again on
+-- every hit. "reached" is the furthest frame of the current play, so a frame shaking around a
+-- segment's start frame passes it only once.
+local REPLAY_STEP_BACK = 1.0 -- frames
 local last_motions = {}
+
+local function continues(last, motion)
+    return last ~= nil and last.MotionID == motion.MotionID and last.MotionBankID == motion.MotionBankID
+        and motion.Frame >= last.reached - REPLAY_STEP_BACK
+end
+
 local function crossed(motion, start_frame)
     local last = last_motions[motion.LayerID]
-    local last_frame = -1
-    if last and last.MotionID == motion.MotionID and last.MotionBankID == motion.MotionBankID
-        and motion.Frame >= last.Frame then
-        last_frame = last.Frame
+    local reached = -1
+    if continues(last, motion) then
+        reached = last.reached
     end
-    return motion.Frame >= start_frame and last_frame < start_frame
+    return motion.Frame >= start_frame and reached < start_frame
+end
+
+local function remember_motion(motion)
+    if not motion then return end
+    local last = last_motions[motion.LayerID]
+    motion.reached = motion.Frame
+    if continues(last, motion) and last.reached > motion.Frame then
+        motion.reached = last.reached
+    end
+    last_motions[motion.LayerID] = motion
 end
 
 local function same_motion(motion_a, motion_b)
@@ -1244,7 +1263,8 @@ re.on_application_entry("UpdateMotionFrame", function()
             end
         end
     end
-    last_motions[0], last_motions[3] = main_motion, sub_motion
+    remember_motion(main_motion)
+    remember_motion(sub_motion)
 
     -- delays count the hunter's frames
     local frames = hunter:get_DeltaTime() or 0
