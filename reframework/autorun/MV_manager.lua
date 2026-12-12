@@ -1553,29 +1553,6 @@ local function get_kinsect()
     return kinsect
 end
 
-local function get_weapon_colliders()
-    local weapon = get_weapon()
-    if not weapon then return nil end
-    local weapon_collider = weapon:get_RequestSetCollider()
-    if not weapon_collider then return nil end
-    local output = {}
-    local group_count = weapon_collider:getRequestSetGroupsCount()
-    for group_index = 0, group_count - 1 do
-        output[group_index] = {}
-        local num_request_sets = weapon_collider:getNumRequestSetsFromIndex(group_index)
-        for set_index = 0, num_request_sets - 1 do
-            output[group_index][set_index] = {}
-            local num_collidables = weapon_collider:getNumCollidablesFromIndex(group_index, set_index)
-            for collidable_index = 0, num_collidables - 1 do
-                local collidable = weapon_collider:getCollidableFromIndex(group_index, set_index,
-                    collidable_index)
-                output[group_index][set_index][collidable_index] = collidable
-            end
-        end
-    end
-    return output
-end
-
 local function get_weapon_num_collidables(group, set)
     local weapon = get_weapon()
     if not weapon then return nil end
@@ -1700,7 +1677,7 @@ local function get_properties(attack_data)
         if ok and property_value ~= nil then
             properties[lookup.name] = {enabled = false, value = property_value}
         else
-            log.info(string.format("[MVMamager] Failed to get property '%s' from attack_data",
+            log.info(string.format("[MVManager] Failed to get property '%s' from attack_data",
                 lookup_table[i].name))
         end
     end
@@ -2711,7 +2688,6 @@ end
 local should_set_colliders = true
 
 local shell_collider_queue = {}
-local max_shell_collider_queue_size = 20
 
 re.on_frame(
     function()
@@ -4096,5 +4072,6 @@ _MV_MANAGER.ui_properties = ui_properties
 _MV_MANAGER.register_third_party_property_getter = register_third_party_property_getter
 -- the name on the Nexus page
 _MV_MANAGER.register_third_party_config_getter = register_third_party_property_getter
--- args: name, getter(this, hit_info) -> motion_config or nil
+-- args: name, getter(hunter, hit_info) -> properties (a table as get_empty_property_config returns)
+-- or nil; the first getter that returns properties replaces the preset's properties for that hit
 _MV_MANAGER.set_properties = set_properties
