@@ -46,7 +46,9 @@ end
 function H.insect_action_name(category, index)
     local key = category .. ":" .. index
     local names = insect_names(H.master_insect())
-    if names and not names.by_id[key] and category >= 0 then names = insect_names(H.master_insect(), true) end
+    if names and not names.by_id[key] and category >= 0 then
+        names = insect_names(H.master_insect(), true)
+    end
     return names and names.by_id[key]
 end
 
@@ -62,7 +64,9 @@ end
 -- class full name -> category, index (nil if the kinsect has no such action)
 function H.find_insect_action(name)
     local index = insect_names(H.master_insect())
-    if index and not index.by_name[name] then index = insect_names(H.master_insect(), true) end
+    if index and not index.by_name[name] then
+        index = insect_names(H.master_insect(), true)
+    end
     local id = index and index.by_name[name]
     if not id then return nil end
     return id[1], id[2]

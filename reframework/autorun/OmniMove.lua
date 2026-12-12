@@ -8,12 +8,14 @@ do
 -- static enum fields of a type -> { NAME = value }
 function H.enum(type_name)
     local values = {}
-    local td = sdk.find_type_definition(type_name)
-    if not td then return values end
-    for _, field in ipairs(td:get_fields()) do
+    local enum_type = sdk.find_type_definition(type_name)
+    if not enum_type then return values end
+    for _, field in ipairs(enum_type:get_fields()) do
         if field:is_static() then
-            local ok, value = pcall(field.get_data, field, nil)
-            if ok and type(value) == "number" then values[field:get_name()] = value end
+            local ok, number = pcall(field.get_data, field, nil)
+            if ok and type(number) == "number" then
+                values[field:get_name()] = number
+            end
         end
     end
     return values
@@ -36,31 +38,38 @@ do
 local app_language_to_code = {}
 do
     local names = {
-        ENGLISH = "en", JAPANESE = "jp", FRENCH = "fr",
-        SIMPLELIFIED_CHINESE = "zh", TRANSITIONAL_CHINESE = "zh",
+        ENGLISH = "en",
+        JAPANESE = "jp",
+        FRENCH = "fr",
+        SIMPLELIFIED_CHINESE = "zh",
+        TRANSITIONAL_CHINESE = "zh",
     }
-    for name, value in pairs(H.enum("app.LanguageDef.LANGUAGE_APP")) do
-        if names[name] then app_language_to_code[value] = names[name] end
+    for name, language in pairs(H.enum("app.LanguageDef.LANGUAGE_APP")) do
+        if names[name] then
+            app_language_to_code[language] = names[name]
+        end
     end
 end
 
 local get_text_language_method = nil
 do
-    local td = sdk.find_type_definition("app.OptionUtil")
-    get_text_language_method = td and td:get_method("getTextLanguage()")
+    local option_util = sdk.find_type_definition("app.OptionUtil")
+    get_text_language_method = option_util and option_util:get_method("getTextLanguage()")
 end
 
 -- the game's text language as a code ("en", "zh", "jp", "fr"), "en" if unknown
 function H.game_language()
     if not get_text_language_method then return "en" end
-    local ok, value = pcall(get_text_language_method.call, get_text_language_method, nil)
-    return ok and app_language_to_code[value] or "en"
+    local ok, language = pcall(get_text_language_method.call, get_text_language_method, nil)
+    return ok and app_language_to_code[language] or "en"
 end
 
 -- setting: "auto" or a code; texts: { en = {...}, zh = {...} } -> the code to use
 function H.ui_language(setting, texts)
     local code = setting
-    if code == nil or code == "auto" then code = H.game_language() end
+    if code == nil or code == "auto" then
+        code = H.game_language()
+    end
     if texts[code] then return code end
     return "en"
 end
@@ -124,14 +133,18 @@ end
 function H.action_name(category, index, layer)
     local key = category .. ":" .. index
     local index_table = names(layer)
-    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    if index_table and not index_table.by_id[key] and category >= 0 then
+        index_table = names(layer, true)
+    end
     return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
-    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
+    if index_table and not index_table.by_name[name] then
+        index_table = names(layer, true)
+    end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -142,7 +155,9 @@ end
 function H.action_names(layer)
     local index_table = names(layer)
     local list = {}
-    for name in pairs(index_table and index_table.by_name or {}) do list[#list + 1] = name end
+    for name in pairs(index_table and index_table.by_name or {}) do
+        list[#list + 1] = name
+    end
     table.sort(list)
     return list
 end
@@ -207,34 +222,45 @@ do
 
 local message_get, message_get_in = nil, nil
 do
-    local td = sdk.find_type_definition("via.gui.message")
-    message_get = td and td:get_method("get(System.Guid)")
-    message_get_in = td and td:get_method("get(System.Guid, via.Language)")
+    local message_type = sdk.find_type_definition("via.gui.message")
+    message_get = message_type and message_type:get_method("get(System.Guid)")
+    message_get_in = message_type and message_type:get_method("get(System.Guid, via.Language)")
 end
 
 -- UI language code -> via.Language (zh = Simplified Chinese unless the game shows Traditional)
 local VIA_LANGUAGE = { jp = 0, en = 1, fr = 2, zh = 13 }
 
--- digits as words; "Ex" in class names is EXTRA in guide ids (cExNeutralTriAttack ~ EXTRA_NEUTRAL_TRI_ATTACK)
-local WORD_ALIASES = { ["1"] = "one", ["2"] = "two", ["3"] = "three", ["4"] = "four", ["5"] = "five", ex = "extra" }
-local function word(w)
-    w = w:lower()
-    return WORD_ALIASES[w] or w
+-- digits as words; "Ex" in class names is EXTRA in guide ids
+-- (cExNeutralTriAttack ~ EXTRA_NEUTRAL_TRI_ATTACK)
+local WORD_ALIASES = {
+    ["1"] = "one",
+    ["2"] = "two",
+    ["3"] = "three",
+    ["4"] = "four",
+    ["5"] = "five",
+    ex = "extra",
+}
+local function word(name_part)
+    name_part = name_part:lower()
+    return WORD_ALIASES[name_part] or name_part
 end
 
-local guides = {} -- "Wp10" / "Common" -> { exact = {key -> guid}, sorted = {key -> guid}, keys = {...} } or false
+-- "Wp10" / "Common" -> { exact = {key -> guid}, sorted = {key -> guid}, keys = {...} } or false
+local guides = {}
 local found = {}  -- class full name -> guid or false
 
 local function sorted_key(words)
     local copy = {}
-    for i, w in ipairs(words) do copy[i] = w end
+    for index, word_text in ipairs(words) do
+        copy[index] = word_text
+    end
     table.sort(copy)
     return table.concat(copy)
 end
 
-local function field_of(object, name)
-    local ok, value = pcall(object.get_field, object, name)
-    return ok and value or nil
+local function field_of(managed_object, name)
+    local ok, field_value = pcall(managed_object.get_field, managed_object, name)
+    return ok and field_value or nil
 end
 
 -- weapon data packs (Ascendance): part -> { prefab } while loading, the pack when loaded, false
@@ -248,12 +274,16 @@ local function load_packs()
             if ok and ready then
                 packs[part] = false
                 pcall(function()
-                    local object = state.prefab:call("instantiate(via.vec3)", Vector3f.new(0, -10000, 0))
-                    if not object then return end
-                    local holder = object:call("getComponent(System.Type)", sdk.typeof("app.ActionGuideDataPackHolder"))
+                    local guide_object = state.prefab:call("instantiate(via.vec3)",
+                        Vector3f.new(0, -10000, 0))
+                    if not guide_object then return end
+                    local holder = guide_object:call("getComponent(System.Type)",
+                        sdk.typeof("app.ActionGuideDataPackHolder"))
                     local pack = holder and holder:call("get_ActionGuideDataPack")
-                    if pack then packs[part] = { pack = pack:add_ref_permanent() } end
-                    object:call("destroy(via.GameObject)", object)
+                    if pack then
+                        packs[part] = { pack = pack:add_ref_permanent() }
+                    end
+                    guide_object:call("destroy(via.GameObject)", guide_object)
                 end)
             end
         end
@@ -263,14 +293,19 @@ end
 -- the name lists of a part: { list, ... }, false if none, nil while loading
 local function name_lists(setting, part)
     local direct = field_of(setting, "_ActionGuideName_" .. part)
-    if direct then return { direct, field_of(setting, "_ActionGuideName_" .. part .. "_MR") } end
+    if direct then
+        return { direct, field_of(setting, "_ActionGuideName_" .. part .. "_MR") }
+    end
     local weapon = tonumber(part:match("^Wp(%d+)$") or "")
     local list = weapon and field_of(setting, "_DataPackList")
     if not list then return false end
     local state = packs[part]
     if state == nil then
         local ok, prefab = pcall(list.call, list, "getPrefab", weapon)
-        if not (ok and prefab) then packs[part] = false return false end
+        if not (ok and prefab) then
+            packs[part] = false
+            return false
+        end
         prefab:call("set_Standby", true)
         packs[part] = { prefab = prefab:add_ref_permanent() }
         if not pack_loader then
@@ -281,19 +316,24 @@ local function name_lists(setting, part)
     end
     if state == false then return false end
     if not state.pack then return nil end
-    return { field_of(state.pack, "_ActionGuideName_" .. part), field_of(state.pack, "_ActionGuideName_" .. part .. "_MR") }
+    return {
+        field_of(state.pack, "_ActionGuideName_" .. part),
+        field_of(state.pack, "_ActionGuideName_" .. part .. "_MR"),
+    }
 end
 
-local function add_names(guide, data)
-    local values = data and data:call("get_Values")
+local function add_names(guide, name_list)
+    local values = name_list and name_list:call("get_Values")
     if not values or values:get_size() == 0 then return end
 
     local id_names = {}
     local enum_type = values:get_element(0):get_type_definition():get_field("_Action"):get_type()
     for _, field in ipairs(enum_type:get_fields()) do
         if field:is_static() then
-            local okv, value = pcall(field.get_data, field, nil)
-            if okv and type(value) == "number" then id_names[value] = field:get_name() end
+            local ok, number = pcall(field.get_data, field, nil)
+            if ok and type(number) == "number" then
+                id_names[number] = field:get_name()
+            end
         end
     end
 
@@ -303,15 +343,19 @@ local function add_names(guide, data)
         name = name and name:gsub("^WP%d+_", ""):gsub("^COMMON_", ""):gsub("^EXP_", "")
         if name then
             local words = {}
-            for w in name:gmatch("[^_]+") do words[#words + 1] = word(w) end
+            for name_part in name:gmatch("[^_]+") do
+                words[#words + 1] = word(name_part)
+            end
             local key = table.concat(words)
             local guid = entry:get_field("_ActionName")
             if guide.exact[key] == nil then
                 guide.exact[key] = guid
                 guide.keys[#guide.keys + 1] = key
             end
-            local skey = sorted_key(words)
-            if guide.sorted[skey] == nil then guide.sorted[skey] = guid end
+            local unordered_key = sorted_key(words)
+            if guide.sorted[unordered_key] == nil then
+                guide.sorted[unordered_key] = guid
+            end
             -- a boost move also answers for its plain name when that has none (猎虫连斩)
             if words[1] == "boost" and #words > 1 then
                 local plain = table.concat(words, "", 2)
@@ -337,7 +381,9 @@ local function load_guide(part)
     if not lists then return false end
 
     local guide = { exact = {}, sorted = {}, keys = {} }
-    for i = 1, 2 do add_names(guide, lists[i]) end -- the base list first: its names win
+    for i = 1, 2 do -- the base list first: its names win
+        add_names(guide, lists[i])
+    end
     if #guide.keys == 0 then return false end
     guides[part] = guide
     return guide
@@ -347,22 +393,26 @@ local function match(guide, key, words)
     if guide.exact[key] then return guide.exact[key] end
     local guid = guide.sorted[sorted_key(words)]
     if guid then return guid end
-    local best, best_len = nil, 3
-    for _, k in ipairs(guide.keys) do
-        if #k > best_len and key:sub(1, #k) == k then best, best_len = guide.exact[k], #k end
+    local best, best_length = nil, 3
+    for _, candidate in ipairs(guide.keys) do
+        if #candidate > best_length and key:sub(1, #candidate) == candidate then
+            best, best_length = guide.exact[candidate], #candidate
+        end
     end
     if best then return best end
-    local function starting_with(k0)
-        local found_guid, found_len = nil, math.huge
-        for _, k in ipairs(guide.keys) do
-            if #k < found_len and k:sub(1, #k0) == k0 then found_guid, found_len = guide.exact[k], #k end
+    local function starting_with(prefix)
+        local found_guid, found_length = nil, math.huge
+        for _, candidate in ipairs(guide.keys) do
+            if #candidate < found_length and candidate:sub(1, #prefix) == prefix then
+                found_guid, found_length = guide.exact[candidate], #candidate
+            end
         end
         return found_guid
     end
     best = starting_with(key)
     if best then return best end
-    for n = #words - 1, 2, -1 do
-        local shorter = table.concat(words, "", 1, n)
+    for word_count = #words - 1, 2, -1 do
+        local shorter = table.concat(words, "", 1, word_count)
         best = guide.exact[shorter] or starting_with(shorter)
         if best then return best end
     end
@@ -405,20 +455,32 @@ function H.move_name(class_name, code)
         local namespace, short = class_name:match("^app%.(%w+)%.c(%w+)$")
         if short then
             local words = {}
-            for w in short:gmatch("[%u%d]%l*") do words[#words + 1] = word(w) end
+            for name_part in short:gmatch("[%u%d]%l*") do
+                words[#words + 1] = word(name_part)
+            end
             local key = table.concat(words)
             local parts = {}
-            local wp = namespace:match("^(Wp%d+)Action$")
-            if wp then parts[#parts + 1] = wp end
+            local weapon_part = namespace:match("^(Wp%d+)Action$")
+            if weapon_part then
+                parts[#parts + 1] = weapon_part
+            end
             parts[#parts + 1] = "Common"
             for _, part in ipairs(parts) do
                 local guide = load_guide(part)
-                if guide == nil then loaded = false break end -- wait for it: a later part may match loosely
-                local g = guide and match(guide, key, words)
-                if g and text_of(g) then guid = g break end
+                if guide == nil then -- wait for it: a later part may match loosely
+                    loaded = false
+                    break
+                end
+                local candidate = guide and match(guide, key, words)
+                if candidate and text_of(candidate) then
+                    guid = candidate
+                    break
+                end
             end
         end
-        if guid or loaded then found[class_name] = guid end
+        if guid or loaded then
+            found[class_name] = guid
+        end
     end
     return guid and text_of(guid, code) or nil
 end

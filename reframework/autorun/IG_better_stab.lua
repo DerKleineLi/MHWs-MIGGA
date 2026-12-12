@@ -22,12 +22,14 @@ do
 -- static enum fields of a type -> { NAME = value }
 function H.enum(type_name)
     local values = {}
-    local td = sdk.find_type_definition(type_name)
-    if not td then return values end
-    for _, field in ipairs(td:get_fields()) do
+    local enum_type = sdk.find_type_definition(type_name)
+    if not enum_type then return values end
+    for _, field in ipairs(enum_type:get_fields()) do
         if field:is_static() then
-            local ok, value = pcall(field.get_data, field, nil)
-            if ok and type(value) == "number" then values[field:get_name()] = value end
+            local ok, number = pcall(field.get_data, field, nil)
+            if ok and type(number) == "number" then
+                values[field:get_name()] = number
+            end
         end
     end
     return values
@@ -103,14 +105,18 @@ end
 function H.action_name(category, index, layer)
     local key = category .. ":" .. index
     local index_table = names(layer)
-    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    if index_table and not index_table.by_id[key] and category >= 0 then
+        index_table = names(layer, true)
+    end
     return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
-    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
+    if index_table and not index_table.by_name[name] then
+        index_table = names(layer, true)
+    end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -121,7 +127,9 @@ end
 function H.action_names(layer)
     local index_table = names(layer)
     local list = {}
-    for name in pairs(index_table and index_table.by_name or {}) do list[#list + 1] = name end
+    for name in pairs(index_table and index_table.by_name or {}) do
+        list[#list + 1] = name
+    end
     table.sort(list)
     return list
 end
@@ -166,16 +174,16 @@ end
 end
 -- motion: read the current motion, change it, play a sequence of motions
 do
-local motion_cache = { addr = nil, component = nil }
+local motion_cache = { address = nil, component = nil }
 
 -- a layer (default 0) of the master hunter's via.motion.Motion
 function H.motion_layer(layer_index)
     local player = H.master_player()
-    local object = player and player:get_Object()
-    if not object then return nil end
-    if motion_cache.addr ~= object:get_address() or not motion_cache.component then
-        motion_cache.addr = object:get_address()
-        motion_cache.component = object:getComponent(sdk.typeof("via.motion.Motion"))
+    local game_object = player and player:get_Object()
+    if not game_object then return nil end
+    if motion_cache.address ~= game_object:get_address() or not motion_cache.component then
+        motion_cache.address = game_object:get_address()
+        motion_cache.component = game_object:getComponent(sdk.typeof("via.motion.Motion"))
     end
     return motion_cache.component and motion_cache.component:getLayer(layer_index or 0)
 end
@@ -188,12 +196,14 @@ function H.get_motion()
 end
 
 -- switch to a motion now.
--- interp: blend frames; mode: via.motion.InterpolationMode; curve: via.motion.InterpolationCurve
-function H.change_motion(bank, id, start_frame, interp, mode, curve)
+-- blend_frames: interpolation frames; mode: via.motion.InterpolationMode;
+-- curve: via.motion.InterpolationCurve
+function H.change_motion(bank, id, start_frame, blend_frames, mode, curve)
     local layer = H.motion_layer()
     if not layer then return false end
-    layer:call("changeMotion(System.UInt32, System.UInt32, System.Single, System.Single, via.motion.InterpolationMode, via.motion.InterpolationCurve)",
-        bank, id, start_frame or 0.0, interp or 0.0, mode or 1, curve or 0)
+    layer:call(
+        "changeMotion(System.UInt32, System.UInt32, System.Single, System.Single, via.motion.InterpolationMode, via.motion.InterpolationCurve)",
+        bank, id, start_frame or 0.0, blend_frames or 0.0, mode or 1, curve or 0)
     return true
 end
 
@@ -204,90 +214,110 @@ end
 --       { id = 261, start = 70 },                             -- no to_frame: last step
 --   }, { bank = 20 })
 -- Each step plays until its motion reaches to_frame, then the next step starts.
--- loop = true: the step restarts its motion (from start, with its interp) when it nears the
--- motion's end, until another motion takes over (loop_margin: frames before the end, default 2).
+-- interp: blend frames. loop = true: the step restarts its motion (from start, with its interp)
+-- when it nears the motion's end, until another motion takes over (loop_margin: frames before
+-- the end, default 2).
 -- The sequence stops by itself when another motion takes over (the player did something else).
--- opts.bank: default bank for the steps (else the current bank)
--- opts.after_action: class name or {category, index}; wait until the hunter is in this action
+-- options.bank: default bank for the steps (else the current bank)
+-- options.after_action: class name or {category, index}; wait until the hunter is in this action
 --   before the first step. Use it right after H.change_action, because the new action plays its
 --   own motion when it starts (needs the action module).
 -- Only one sequence runs at a time; a new one replaces the old one.
--- Returns the sequence: seq.active tells if it still runs, H.stop_motions() stops it.
+-- Returns the sequence: sequence.active tells if it still runs, H.stop_motions() stops it.
 local current = nil
 
 function H.stop_motions()
-    if current then current.active = false end
+    if current then
+        current.active = false
+    end
     current = nil
 end
 
 local SETTLE_UPDATES = 5 -- updates to wait for a step's motion to show up
 local LOOP_SETTLE_UPDATES = 3 -- updates after a loop restart before checking the end again
 
-local function start_step(seq)
-    local step = seq.steps[seq.step]
+local function start_step(sequence)
+    local step = sequence.steps[sequence.step]
     if step.start ~= nil then
-        H.change_motion(step.bank or seq.bank, step.id, step.start, step.interp, step.mode, step.curve)
+        H.change_motion(step.bank or sequence.bank, step.id, step.start, step.interp, step.mode, step.curve)
     end
     -- the layer may report the old motion for an update or two (after a change, or when called
     -- from an action's doEnter before the action's own motion is applied)
-    seq.seen = false
-    seq.settle = 0
+    sequence.seen = false
+    sequence.settle = 0
 end
 
-function H.play_motions(steps, opts)
-    opts = opts or {}
-    assert(opts.after_action == nil or H.is_action, "after_action needs the action helper")
+function H.play_motions(steps, options)
+    options = options or {}
+    assert(options.after_action == nil or H.is_action, "after_action needs the action helper")
     H.stop_motions()
-    local bank = opts.bank or H.get_motion()
-    local seq = { steps = steps, step = 1, bank = bank, active = true,
-        after_action = opts.after_action, waited = 0, seen = false, settle = 0 }
-    current = seq
-    if not seq.after_action then start_step(seq) end
-    return seq
+    local bank = options.bank or H.get_motion()
+    local sequence = {
+        steps = steps,
+        step = 1,
+        bank = bank,
+        active = true,
+        after_action = options.after_action,
+        waited = 0,
+        seen = false,
+        settle = 0,
+    }
+    current = sequence
+    if not sequence.after_action then
+        start_step(sequence)
+    end
+    return sequence
 end
 
 re.on_application_entry("UpdateMotionFrame", function()
-    local seq = current
-    if not seq then return end
+    local sequence = current
+    if not sequence then return end
 
-    if seq.after_action then
-        seq.waited = seq.waited + 1
-        if seq.waited > 30 then H.stop_motions() return end -- the action never started
-        if not H.is_action(seq.after_action) then return end
-        seq.after_action = nil
-        start_step(seq)
+    if sequence.after_action then
+        sequence.waited = sequence.waited + 1
+        if sequence.waited > 30 then -- the action never started
+            H.stop_motions()
+            return
+        end
+        if not H.is_action(sequence.after_action) then return end
+        sequence.after_action = nil
+        start_step(sequence)
         return
     end
 
     local bank, id, frame = H.get_motion()
     if not bank then return end
-    local step = seq.steps[seq.step]
-    if bank ~= (step.bank or seq.bank) or id ~= step.id then
-        if not seq.seen and seq.settle < SETTLE_UPDATES then
-            seq.settle = seq.settle + 1
+    local step = sequence.steps[sequence.step]
+    if bank ~= (step.bank or sequence.bank) or id ~= step.id then
+        if not sequence.seen and sequence.settle < SETTLE_UPDATES then
+            sequence.settle = sequence.settle + 1
             return
         end
         H.stop_motions() -- another motion took over
         return
     end
-    seq.seen = true
+    sequence.seen = true
 
     if step.loop then
-        if seq.loop_settle and seq.loop_settle > 0 then
-            seq.loop_settle = seq.loop_settle - 1
+        if sequence.loop_settle and sequence.loop_settle > 0 then
+            sequence.loop_settle = sequence.loop_settle - 1
             return
         end
         local layer = H.motion_layer()
         local end_frame = layer and layer:get_EndFrame() or 0
         if end_frame > 0 and frame >= end_frame - (step.loop_margin or 2) then
-            H.change_motion(step.bank or seq.bank, step.id, step.start or 0, step.interp, step.mode, step.curve)
-            seq.loop_settle = LOOP_SETTLE_UPDATES
+            H.change_motion(step.bank or sequence.bank, step.id, step.start or 0,
+                step.interp, step.mode, step.curve)
+            sequence.loop_settle = LOOP_SETTLE_UPDATES
         end
     elseif step.to_frame and frame >= step.to_frame then
-        if seq.step == #seq.steps then H.stop_motions() return end
-        seq.step = seq.step + 1
-        start_step(seq)
-    elseif not step.to_frame and seq.step == #seq.steps then
+        if sequence.step == #sequence.steps then
+            H.stop_motions()
+            return
+        end
+        sequence.step = sequence.step + 1
+        start_step(sequence)
+    elseif not step.to_frame and sequence.step == #sequence.steps then
         H.stop_motions() -- last step is playing, nothing left to do
     end
 end)
@@ -300,9 +330,9 @@ do
 --   normal  the command's input happened
 --   cancel  the input happened inside the command's cancel window (what attack branches use)
 --   keep    the button is held
--- H.on_commands(fn) runs fn() each frame right after the bitsets are written and before the
--- action table reads them. Inside fn, read with H.command(kind, cmd) and change with
--- H.set_command(kind, cmd, on): off blocks an input, on injects it (an injected cancel bit is a
+-- H.on_commands(callback) runs callback() each frame right after the bitsets are written and
+-- before the action table reads them. Inside it, read with H.command(kind, command) and change with
+-- H.set_command(kind, command, on): off blocks an input, on injects it (an injected cancel bit is a
 -- cancel window that opens exactly when you want).
 --
 -- Windows come from the current motion's cancel track (e.g. app.motion_track.Wp10Cancel): each
@@ -314,10 +344,14 @@ do
 -- action table takes the one it checks first, whatever the press order (USlash: dodge > triangle
 -- > circle, both ways). Some branches (circle from USlash) are registered "by case" by the table's
 -- prepare scan and do not show up here: no binding, no accepted press, yet they are pre-input too.
--- H.command_section(cmd) tells which part is open now, H.command_accepted(cmd) whether the current
--- action has an accepted press of cmd (only for commands bound the normal way).
+-- H.command_section(command) tells which part is open now, H.command_accepted(command) whether
+-- the current action has an accepted press of the command (only for commands bound the normal way).
 
-local KIND_FIELD = { normal = "_CommandResultNormal", cancel = "_CommandResultCancel", keep = "_CommandResultKeep" }
+local KIND_FIELD = {
+    normal = "_CommandResultNormal",
+    cancel = "_CommandResultCancel",
+    keep = "_CommandResultKeep",
+}
 local callbacks = {}
 local current_result = nil -- the master's cPlayerCommandResult, only set while callbacks run
 local hooked = false
@@ -332,20 +366,26 @@ end
 local function install()
     if hooked then return end
     hooked = true
-    sdk.hook(sdk.find_type_definition("app.cPlayerCommandResult"):get_method("mergeResult(app.cPlayerCommandController)"),
-    function(args)
-        if #callbacks > 0 then thread.get_hook_storage().command_result = args[2] end
+    sdk.hook(sdk.find_type_definition("app.cPlayerCommandResult")
+        :get_method("mergeResult(app.cPlayerCommandController)"), function(args)
+        if #callbacks > 0 then
+            thread.get_hook_storage().command_result = args[2]
+        end
     end, function(retval)
         local storage = thread.get_hook_storage()
-        local ptr = storage and storage.command_result
-        if not ptr then return retval end
+        local result_address = storage and storage.command_result
+        if not result_address then return retval end
         storage.command_result = nil
-        local result = master_result()
-        if not result or result:get_address() ~= sdk.to_int64(ptr) then return retval end
-        current_result = result
-        for _, fn in ipairs(callbacks) do
-            local ok, err = pcall(fn)
-            if not ok then log.error("[helpers] on_commands: " .. tostring(err)) end
+        local command_result = master_result()
+        if not command_result or command_result:get_address() ~= sdk.to_int64(result_address) then
+            return retval
+        end
+        current_result = command_result
+        for _, callback in ipairs(callbacks) do
+            local ok, err = pcall(callback)
+            if not ok then
+                log.error("[helpers] on_commands: " .. tostring(err))
+            end
         end
         current_result = nil
         return retval
@@ -365,7 +405,7 @@ end
 -- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list (its
 -- object and size); an empty result is not cached: read right after loading into the game, the
 -- list can lack commands it has later (a cached empty result left the item button unseen).
-local found = { addr = nil, size = nil, results = {} }
+local found = { address = nil, size = nil, results = {} }
 
 function H.find_commands(checker, button)
     local controller = master_command_controller()
@@ -373,8 +413,8 @@ function H.find_commands(checker, button)
     local list = holder and holder:get_field("_CommandList")
     if not list then return {} end
     local size = list:get_size()
-    if found.addr ~= list:get_address() or found.size ~= size then
-        found = { addr = list:get_address(), size = size, results = {} }
+    if found.address ~= list:get_address() or found.size ~= size then
+        found = { address = list:get_address(), size = size, results = {} }
     end
     local key = checker .. ":" .. tostring(button)
     if found.results[key] then return found.results[key] end
@@ -383,44 +423,48 @@ function H.find_commands(checker, button)
     local commands = {}
     for i = 0, size - 1 do
         local input = list:get_element(i)
-        local c = input and input:get_field("_CommandChecker")
-        if c and c:get_type_definition():get_full_name() == type_name then
-            local ok, index = pcall(c.get_field, c, "_ButtonIndex")
-            if button == nil or (ok and index == button) then commands[#commands + 1] = i end
+        local command_checker = input and input:get_field("_CommandChecker")
+        if command_checker and command_checker:get_type_definition():get_full_name() == type_name then
+            local ok, index = pcall(command_checker.get_field, command_checker, "_ButtonIndex")
+            if button == nil or (ok and index == button) then
+                commands[#commands + 1] = i
+            end
         end
     end
-    if #commands > 0 then found.results[key] = commands end
+    if #commands > 0 then
+        found.results[key] = commands
+    end
     return commands
 end
 
-function H.on_commands(fn)
+function H.on_commands(callback)
     install()
-    callbacks[#callbacks + 1] = fn
+    callbacks[#callbacks + 1] = callback
 end
 
 -- kind: "normal", "cancel" or "keep". Outside on_commands it reads the last frame's result.
-function H.command(kind, cmd)
-    local result = current_result or master_result()
-    local bits = result and result:get_field(KIND_FIELD[kind])
-    return bits ~= nil and bits:call("isOn(System.Int32)", cmd)
+function H.command(kind, command)
+    local command_result = current_result or master_result()
+    local bits = command_result and command_result:get_field(KIND_FIELD[kind])
+    return bits ~= nil and bits:call("isOn(System.Int32)", command)
 end
 
 -- only inside an on_commands callback
-function H.set_command(kind, cmd, on)
+function H.set_command(kind, command, on)
     local bits = current_result and current_result:get_field(KIND_FIELD[kind])
     if not bits then return false end
-    bits:call(on and "on(System.Int32)" or "off(System.Int32)", cmd)
+    bits:call(on and "on(System.Int32)" or "off(System.Int32)", command)
     return true
 end
 
 -- The command's window now: "cancel", "pre" (pre-input only), "none" (a press is dropped),
 -- or nil when the current action does not bind the command at all.
-function H.command_section(cmd)
+function H.command_section(command)
     local controller = master_command_controller()
     local hunter = H.master_hunter()
     if not (controller and hunter) then return nil end
     for layer = 0, 1 do
-        local bound = controller:call("getCancelIndex", layer, cmd)
+        local bound = controller:call("getCancelIndex", layer, command)
         if bound and bound:call("get_IsValid") then
             local index = bound:get_field("_CancelIndex")
             if hunter:call("checkCancelMotion", index, false) then return "cancel" end
@@ -433,16 +477,16 @@ end
 
 -- The current action already has a press of the command that the game accepted
 -- (made inside its pre-input or cancel window). Cleared when the action changes.
-function H.command_accepted(cmd)
+function H.command_accepted(command)
     local controller = master_command_controller()
     local holder = controller and controller:get_field("_CommandHolder")
     local list = holder and holder:get_field("_CommandList")
-    local input = list and list:get_element(cmd)
-    local infos = input and input:get_field("_InputInfo")
-    if not infos then return false end
-    for i = 0, infos:get_size() - 1 do
-        local info = infos:get_element(i)
-        if info and info:get_field("_Pushed") then return true end
+    local input = list and list:get_element(command)
+    local input_infos = input and input:get_field("_InputInfo")
+    if not input_infos then return false end
+    for i = 0, input_infos:get_size() - 1 do
+        local input_info = input_infos:get_element(i)
+        if input_info and input_info:get_field("_Pushed") then return true end
     end
     return false
 end
@@ -453,31 +497,38 @@ do
 local app_language_to_code = {}
 do
     local names = {
-        ENGLISH = "en", JAPANESE = "jp", FRENCH = "fr",
-        SIMPLELIFIED_CHINESE = "zh", TRANSITIONAL_CHINESE = "zh",
+        ENGLISH = "en",
+        JAPANESE = "jp",
+        FRENCH = "fr",
+        SIMPLELIFIED_CHINESE = "zh",
+        TRANSITIONAL_CHINESE = "zh",
     }
-    for name, value in pairs(H.enum("app.LanguageDef.LANGUAGE_APP")) do
-        if names[name] then app_language_to_code[value] = names[name] end
+    for name, language in pairs(H.enum("app.LanguageDef.LANGUAGE_APP")) do
+        if names[name] then
+            app_language_to_code[language] = names[name]
+        end
     end
 end
 
 local get_text_language_method = nil
 do
-    local td = sdk.find_type_definition("app.OptionUtil")
-    get_text_language_method = td and td:get_method("getTextLanguage()")
+    local option_util = sdk.find_type_definition("app.OptionUtil")
+    get_text_language_method = option_util and option_util:get_method("getTextLanguage()")
 end
 
 -- the game's text language as a code ("en", "zh", "jp", "fr"), "en" if unknown
 function H.game_language()
     if not get_text_language_method then return "en" end
-    local ok, value = pcall(get_text_language_method.call, get_text_language_method, nil)
-    return ok and app_language_to_code[value] or "en"
+    local ok, language = pcall(get_text_language_method.call, get_text_language_method, nil)
+    return ok and app_language_to_code[language] or "en"
 end
 
 -- setting: "auto" or a code; texts: { en = {...}, zh = {...} } -> the code to use
 function H.ui_language(setting, texts)
     local code = setting
-    if code == nil or code == "auto" then code = H.game_language() end
+    if code == nil or code == "auto" then
+        code = H.game_language()
+    end
     if texts[code] then return code end
     return "en"
 end

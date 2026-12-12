@@ -10,20 +10,20 @@
 -- The game answers from the current motion's cancel track: flags like _Dodge / _PreDodge,
 -- turned into numbered bits by myFlagsToCancelFlags.
 --
--- H.on_cancel(fn): fn(q) runs for every question about the master hunter, with
---   q.index    the cancel flag number (see H.cancel_flags)
---   q.pre      true for the pre-input part
---   q.target   class name of the target action, nil for a group gate
---   q.layer    action layer of the target (0 base, 1 sub)
---   q.weapon   true when the question is about the weapon's cancel track (_MotionSequenceID 1,
+-- H.on_cancel(callback): callback(question) runs for every question about the master hunter, with
+--   question.index    the cancel flag number (see H.cancel_flags)
+--   question.pre      true for the pre-input part
+--   question.target   class name of the target action, nil for a group gate
+--   question.layer    action layer of the target (0 base, 1 sub)
+--   question.weapon   true when the question is about the weapon's cancel track (_MotionSequenceID 1,
 --              app.HunterDef.CANCEL_MOTION_SEQUENCE.WP). Questions with it false (0, COMMON) are
 --              about the common track, e.g. sheathed actions and items, where the same numbers
 --              mean other flags: answer weapon flags (H.cancel_flags of a WpNNCancel) only when true.
---   q.allowed  the game's answer
--- fn returns true (open), false (closed) or nil (keep the answer). The answer decides: a flag
--- answered open lets its branch cancel at once, button branches included. With several fns the
--- last one that returns a value wins.
--- H.cancel_open(index, pre): the game's own answer for a flag now, without the fns.
+--   question.allowed  the game's answer
+-- callback returns true (open), false (closed) or nil (keep the answer). The answer decides: a
+-- flag answered open lets its branch cancel at once, button branches included. With several
+-- callbacks the last one that returns a value wins.
+-- H.cancel_open(index, pre): the game's own answer for a flag now, without the callbacks.
 -- A branch is only asked about when the current action's table reaches it. To open a branch
 -- the table never evaluates, that table has to run (call it from a table hook).
 
@@ -37,13 +37,15 @@ local ACTION_ID_TYPE = sdk.find_type_definition("ace.ACTION_ID")
 local flag_cache = {}
 
 function H.cancel_flags(track_type)
-    if flag_cache[track_type] then return flag_cache[track_type] end
+    if flag_cache[track_type] then
+        return flag_cache[track_type]
+    end
     local flags = {}
     local ok, err = pcall(function()
         local track = sdk.create_instance(track_type, true):add_ref()
-        local function bit_array(n)
+        local function bit_array(length)
             local bits = sdk.create_instance("System.Collections.BitArray", true):add_ref()
-            bits:call(".ctor(System.Int32)", n)
+            bits:call(".ctor(System.Int32)", length)
             return bits
         end
         local cancel = bit_array(track:get_field("MaxFlagNum"))
@@ -54,17 +56,19 @@ function H.cancel_flags(track_type)
         track:set_field("_PreGroupCancelFlags", bit_array(track:get_field("MaxGroupNum")))
 
         local fields = {}
-        local td = sdk.find_type_definition(track_type)
-        while td and td:get_full_name() ~= "app.motion_track.HunterCancelBase" do
-            for _, field in ipairs(td:get_fields()) do
+        local track_class = sdk.find_type_definition(track_type)
+        while track_class and track_class:get_full_name() ~= "app.motion_track.HunterCancelBase" do
+            for _, field in ipairs(track_class:get_fields()) do
                 if not field:is_static() and field:get_type():get_full_name() == "System.Boolean" then
                     fields[#fields + 1] = field:get_name()
                 end
             end
-            td = td:get_parent_type()
+            track_class = track_class:get_parent_type()
         end
         for _, name in ipairs(fields) do
-            for _, other in ipairs(fields) do track:set_field(other, false) end
+            for _, other in ipairs(fields) do
+                track:set_field(other, false)
+            end
             track:set_field(name, true)
             cancel:call("SetAll", false)
             track:call("myFlagsToCancelFlags")
@@ -77,7 +81,9 @@ function H.cancel_flags(track_type)
             end
         end
     end)
-    if not ok then log.error("[helpers] cancel_flags " .. track_type .. ": " .. tostring(err)) end
+    if not ok then
+        log.error("[helpers] cancel_flags " .. track_type .. ": " .. tostring(err))
+    end
     flag_cache[track_type] = flags
     return flags
 end
@@ -88,13 +94,15 @@ local group_bits = nil
 local function group_bit(index)
     if not group_bits then
         group_bits = {}
-        local td = sdk.find_type_definition("app.motion_track.WpCancelBase")
-        local table_field = td and td:get_field("ActionToCancelIndexTable")
+        local base_track = sdk.find_type_definition("app.motion_track.WpCancelBase")
+        local table_field = base_track and base_track:get_field("ActionToCancelIndexTable")
         local entries = table_field and table_field:get_data(nil)
         for i = 0, (entries and entries:get_size() or 0) - 1 do
             local entry = entries:get_element(i)
             local flag = entry:get_field("_CancelIndex")
-            if group_bits[flag] == nil then group_bits[flag] = entry:get_field("_GroupBit") end
+            if group_bits[flag] == nil then
+                group_bits[flag] = entry:get_field("_GroupBit")
+            end
         end
     end
     return group_bits[index] or 1
@@ -102,7 +110,7 @@ end
 
 local callbacks = {}
 local asking = false -- our own question is running: the hooks let it through
-local answering = false -- the fns are running: inside the action table's pass
+local answering = false -- the callbacks are running: inside the action table's pass
 local answers = {} -- [index .. pre] = the game's answer during this frame's pass
 local answers_action = nil -- the action the answers belong to
 local hooked = false
@@ -118,17 +126,18 @@ local function ask(hunter, index, pre)
     question:set_field("_GroupBit", group_bit(index))
     question:set_field("_MotionSequenceID", 1)
     asking = true
-    local ok, result
+    local ok, allowed
     if pre then
-        ok, result = pcall(hunter.call, hunter, "checkPreCancelMotion(app.ACTION_CANCEL_INDEX)", question)
+        ok, allowed = pcall(hunter.call, hunter, "checkPreCancelMotion(app.ACTION_CANCEL_INDEX)", question)
     else
-        ok, result = pcall(hunter.call, hunter, "checkCancelMotion(app.ACTION_CANCEL_INDEX, System.Boolean)", question, false)
+        ok, allowed = pcall(hunter.call, hunter,
+            "checkCancelMotion(app.ACTION_CANCEL_INDEX, System.Boolean)", question, false)
     end
     asking = false
-    return ok and result == true
+    return ok and allowed == true
 end
 
--- Inside the fns the answers are kept for the frame: the table asks all its questions in one
+-- Inside the callbacks the answers are kept for the frame: the table asks all its questions in one
 -- pass, after the cancel track has set this frame's flags. An action change inside the frame
 -- (the old action's pass, then the new action's first pass) drops them: the old action's open
 -- flags would otherwise answer for the new one.
@@ -137,7 +146,9 @@ function H.cancel_open(index, pre)
     if not hunter then return false end
     if not answering then return ask(hunter, index, pre) end
     local key = index .. (pre and "p" or "c")
-    if answers[key] == nil then answers[key] = ask(hunter, index, pre) end
+    if answers[key] == nil then
+        answers[key] = ask(hunter, index, pre)
+    end
     return answers[key]
 end
 
@@ -176,34 +187,34 @@ local function hook(signature, pre)
         local call = storage and storage.cancel
         if not call then return retval end
         storage.cancel = nil
-        local question = sdk.to_valuetype(call.question, CANCEL_INDEX_TYPE)
-        local layer = question:get_field("_ActionLayer")
+        local cancel_index = sdk.to_valuetype(call.question, CANCEL_INDEX_TYPE)
+        local layer = cancel_index:get_field("_ActionLayer")
         local current = call.hunter:get_BaseActionController():get_CurrentActionID()
         local action_key = current:get_field("_Category") * 65536 + current:get_field("_Index")
         if action_key ~= answers_action then
             answers = {}
             answers_action = action_key
         end
-        local q = {
-            index = question:get_field("_CancelIndex"),
+        local question = {
+            index = cancel_index:get_field("_CancelIndex"),
             pre = pre,
             layer = layer,
-            weapon = question:get_field("_MotionSequenceID") == 1,
-            target = target_name(call.hunter, layer, question:get_field("_ActionID")),
+            weapon = cancel_index:get_field("_MotionSequenceID") == 1,
+            target = target_name(call.hunter, layer, cancel_index:get_field("_ActionID")),
             allowed = (sdk.to_int64(retval) & 1) == 1,
         }
         local answer = nil
         answering = true
-        for _, fn in ipairs(callbacks) do
-            local ok, result = pcall(fn, q)
+        for _, callback in ipairs(callbacks) do
+            local ok, returned = pcall(callback, question)
             if not ok then
-                log.error("[helpers] on_cancel: " .. tostring(result))
-            elseif result ~= nil then
-                answer = result
+                log.error("[helpers] on_cancel: " .. tostring(returned))
+            elseif returned ~= nil then
+                answer = returned
             end
         end
         answering = false
-        if answer == nil or answer == q.allowed then return retval end
+        if answer == nil or answer == question.allowed then return retval end
         return sdk.to_ptr(answer and 1 or 0)
     end)
 end
@@ -213,10 +224,12 @@ local function install()
     hooked = true
     hook("checkCancelMotion(app.ACTION_CANCEL_INDEX, System.Boolean)", false)
     hook("checkPreCancelMotion(app.ACTION_CANCEL_INDEX)", true)
-    re.on_application_entry("UpdateMotionFrame", function() answers = {} end)
+    re.on_application_entry("UpdateMotionFrame", function()
+        answers = {}
+    end)
 end
 
-function H.on_cancel(fn)
+function H.on_cancel(callback)
     install()
-    callbacks[#callbacks + 1] = fn
+    callbacks[#callbacks + 1] = callback
 end

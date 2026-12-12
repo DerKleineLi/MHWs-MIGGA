@@ -4,12 +4,14 @@
 -- static enum fields of a type -> { NAME = value }
 function H.enum(type_name)
     local values = {}
-    local td = sdk.find_type_definition(type_name)
-    if not td then return values end
-    for _, field in ipairs(td:get_fields()) do
+    local enum_type = sdk.find_type_definition(type_name)
+    if not enum_type then return values end
+    for _, field in ipairs(enum_type:get_fields()) do
         if field:is_static() then
-            local ok, value = pcall(field.get_data, field, nil)
-            if ok and type(value) == "number" then values[field:get_name()] = value end
+            local ok, number = pcall(field.get_data, field, nil)
+            if ok and type(number) == "number" then
+                values[field:get_name()] = number
+            end
         end
     end
     return values

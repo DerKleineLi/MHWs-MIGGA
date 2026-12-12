@@ -58,14 +58,18 @@ end
 function H.action_name(category, index, layer)
     local key = category .. ":" .. index
     local index_table = names(layer)
-    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    if index_table and not index_table.by_id[key] and category >= 0 then
+        index_table = names(layer, true)
+    end
     return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
-    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
+    if index_table and not index_table.by_name[name] then
+        index_table = names(layer, true)
+    end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -76,7 +80,9 @@ end
 function H.action_names(layer)
     local index_table = names(layer)
     local list = {}
-    for name in pairs(index_table and index_table.by_name or {}) do list[#list + 1] = name end
+    for name in pairs(index_table and index_table.by_name or {}) do
+        list[#list + 1] = name
+    end
     table.sort(list)
     return list
 end

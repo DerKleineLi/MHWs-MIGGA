@@ -9,12 +9,14 @@ do
 -- static enum fields of a type -> { NAME = value }
 function H.enum(type_name)
     local values = {}
-    local td = sdk.find_type_definition(type_name)
-    if not td then return values end
-    for _, field in ipairs(td:get_fields()) do
+    local enum_type = sdk.find_type_definition(type_name)
+    if not enum_type then return values end
+    for _, field in ipairs(enum_type:get_fields()) do
         if field:is_static() then
-            local ok, value = pcall(field.get_data, field, nil)
-            if ok and type(value) == "number" then values[field:get_name()] = value end
+            local ok, number = pcall(field.get_data, field, nil)
+            if ok and type(number) == "number" then
+                values[field:get_name()] = number
+            end
         end
     end
     return values
@@ -37,31 +39,38 @@ do
 local app_language_to_code = {}
 do
     local names = {
-        ENGLISH = "en", JAPANESE = "jp", FRENCH = "fr",
-        SIMPLELIFIED_CHINESE = "zh", TRANSITIONAL_CHINESE = "zh",
+        ENGLISH = "en",
+        JAPANESE = "jp",
+        FRENCH = "fr",
+        SIMPLELIFIED_CHINESE = "zh",
+        TRANSITIONAL_CHINESE = "zh",
     }
-    for name, value in pairs(H.enum("app.LanguageDef.LANGUAGE_APP")) do
-        if names[name] then app_language_to_code[value] = names[name] end
+    for name, language in pairs(H.enum("app.LanguageDef.LANGUAGE_APP")) do
+        if names[name] then
+            app_language_to_code[language] = names[name]
+        end
     end
 end
 
 local get_text_language_method = nil
 do
-    local td = sdk.find_type_definition("app.OptionUtil")
-    get_text_language_method = td and td:get_method("getTextLanguage()")
+    local option_util = sdk.find_type_definition("app.OptionUtil")
+    get_text_language_method = option_util and option_util:get_method("getTextLanguage()")
 end
 
 -- the game's text language as a code ("en", "zh", "jp", "fr"), "en" if unknown
 function H.game_language()
     if not get_text_language_method then return "en" end
-    local ok, value = pcall(get_text_language_method.call, get_text_language_method, nil)
-    return ok and app_language_to_code[value] or "en"
+    local ok, language = pcall(get_text_language_method.call, get_text_language_method, nil)
+    return ok and app_language_to_code[language] or "en"
 end
 
 -- setting: "auto" or a code; texts: { en = {...}, zh = {...} } -> the code to use
 function H.ui_language(setting, texts)
     local code = setting
-    if code == nil or code == "auto" then code = H.game_language() end
+    if code == nil or code == "auto" then
+        code = H.game_language()
+    end
     if texts[code] then return code end
     return "en"
 end

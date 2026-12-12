@@ -39,12 +39,14 @@ do
 -- static enum fields of a type -> { NAME = value }
 function H.enum(type_name)
     local values = {}
-    local td = sdk.find_type_definition(type_name)
-    if not td then return values end
-    for _, field in ipairs(td:get_fields()) do
+    local enum_type = sdk.find_type_definition(type_name)
+    if not enum_type then return values end
+    for _, field in ipairs(enum_type:get_fields()) do
         if field:is_static() then
-            local ok, value = pcall(field.get_data, field, nil)
-            if ok and type(value) == "number" then values[field:get_name()] = value end
+            local ok, number = pcall(field.get_data, field, nil)
+            if ok and type(number) == "number" then
+                values[field:get_name()] = number
+            end
         end
     end
     return values
@@ -73,13 +75,15 @@ local ACTION_ID_TYPE = sdk.find_type_definition("ace.ACTION_ID")
 local flag_cache = {}
 
 function H.cancel_flags(track_type)
-    if flag_cache[track_type] then return flag_cache[track_type] end
+    if flag_cache[track_type] then
+        return flag_cache[track_type]
+    end
     local flags = {}
     local ok, err = pcall(function()
         local track = sdk.create_instance(track_type, true):add_ref()
-        local function bit_array(n)
+        local function bit_array(length)
             local bits = sdk.create_instance("System.Collections.BitArray", true):add_ref()
-            bits:call(".ctor(System.Int32)", n)
+            bits:call(".ctor(System.Int32)", length)
             return bits
         end
         local cancel = bit_array(track:get_field("MaxFlagNum"))
@@ -90,17 +94,19 @@ function H.cancel_flags(track_type)
         track:set_field("_PreGroupCancelFlags", bit_array(track:get_field("MaxGroupNum")))
 
         local fields = {}
-        local td = sdk.find_type_definition(track_type)
-        while td and td:get_full_name() ~= "app.motion_track.HunterCancelBase" do
-            for _, field in ipairs(td:get_fields()) do
+        local track_class = sdk.find_type_definition(track_type)
+        while track_class and track_class:get_full_name() ~= "app.motion_track.HunterCancelBase" do
+            for _, field in ipairs(track_class:get_fields()) do
                 if not field:is_static() and field:get_type():get_full_name() == "System.Boolean" then
                     fields[#fields + 1] = field:get_name()
                 end
             end
-            td = td:get_parent_type()
+            track_class = track_class:get_parent_type()
         end
         for _, name in ipairs(fields) do
-            for _, other in ipairs(fields) do track:set_field(other, false) end
+            for _, other in ipairs(fields) do
+                track:set_field(other, false)
+            end
             track:set_field(name, true)
             cancel:call("SetAll", false)
             track:call("myFlagsToCancelFlags")
@@ -113,7 +119,9 @@ function H.cancel_flags(track_type)
             end
         end
     end)
-    if not ok then log.error("[helpers] cancel_flags " .. track_type .. ": " .. tostring(err)) end
+    if not ok then
+        log.error("[helpers] cancel_flags " .. track_type .. ": " .. tostring(err))
+    end
     flag_cache[track_type] = flags
     return flags
 end
@@ -124,13 +132,15 @@ local group_bits = nil
 local function group_bit(index)
     if not group_bits then
         group_bits = {}
-        local td = sdk.find_type_definition("app.motion_track.WpCancelBase")
-        local table_field = td and td:get_field("ActionToCancelIndexTable")
+        local base_track = sdk.find_type_definition("app.motion_track.WpCancelBase")
+        local table_field = base_track and base_track:get_field("ActionToCancelIndexTable")
         local entries = table_field and table_field:get_data(nil)
         for i = 0, (entries and entries:get_size() or 0) - 1 do
             local entry = entries:get_element(i)
             local flag = entry:get_field("_CancelIndex")
-            if group_bits[flag] == nil then group_bits[flag] = entry:get_field("_GroupBit") end
+            if group_bits[flag] == nil then
+                group_bits[flag] = entry:get_field("_GroupBit")
+            end
         end
     end
     return group_bits[index] or 1
@@ -138,7 +148,7 @@ end
 
 local callbacks = {}
 local asking = false -- our own question is running: the hooks let it through
-local answering = false -- the fns are running: inside the action table's pass
+local answering = false -- the callbacks are running: inside the action table's pass
 local answers = {} -- [index .. pre] = the game's answer during this frame's pass
 local answers_action = nil -- the action the answers belong to
 local hooked = false
@@ -154,17 +164,18 @@ local function ask(hunter, index, pre)
     question:set_field("_GroupBit", group_bit(index))
     question:set_field("_MotionSequenceID", 1)
     asking = true
-    local ok, result
+    local ok, allowed
     if pre then
-        ok, result = pcall(hunter.call, hunter, "checkPreCancelMotion(app.ACTION_CANCEL_INDEX)", question)
+        ok, allowed = pcall(hunter.call, hunter, "checkPreCancelMotion(app.ACTION_CANCEL_INDEX)", question)
     else
-        ok, result = pcall(hunter.call, hunter, "checkCancelMotion(app.ACTION_CANCEL_INDEX, System.Boolean)", question, false)
+        ok, allowed = pcall(hunter.call, hunter,
+            "checkCancelMotion(app.ACTION_CANCEL_INDEX, System.Boolean)", question, false)
     end
     asking = false
-    return ok and result == true
+    return ok and allowed == true
 end
 
--- Inside the fns the answers are kept for the frame: the table asks all its questions in one
+-- Inside the callbacks the answers are kept for the frame: the table asks all its questions in one
 -- pass, after the cancel track has set this frame's flags. An action change inside the frame
 -- (the old action's pass, then the new action's first pass) drops them: the old action's open
 -- flags would otherwise answer for the new one.
@@ -173,7 +184,9 @@ function H.cancel_open(index, pre)
     if not hunter then return false end
     if not answering then return ask(hunter, index, pre) end
     local key = index .. (pre and "p" or "c")
-    if answers[key] == nil then answers[key] = ask(hunter, index, pre) end
+    if answers[key] == nil then
+        answers[key] = ask(hunter, index, pre)
+    end
     return answers[key]
 end
 
@@ -212,34 +225,34 @@ local function hook(signature, pre)
         local call = storage and storage.cancel
         if not call then return retval end
         storage.cancel = nil
-        local question = sdk.to_valuetype(call.question, CANCEL_INDEX_TYPE)
-        local layer = question:get_field("_ActionLayer")
+        local cancel_index = sdk.to_valuetype(call.question, CANCEL_INDEX_TYPE)
+        local layer = cancel_index:get_field("_ActionLayer")
         local current = call.hunter:get_BaseActionController():get_CurrentActionID()
         local action_key = current:get_field("_Category") * 65536 + current:get_field("_Index")
         if action_key ~= answers_action then
             answers = {}
             answers_action = action_key
         end
-        local q = {
-            index = question:get_field("_CancelIndex"),
+        local question = {
+            index = cancel_index:get_field("_CancelIndex"),
             pre = pre,
             layer = layer,
-            weapon = question:get_field("_MotionSequenceID") == 1,
-            target = target_name(call.hunter, layer, question:get_field("_ActionID")),
+            weapon = cancel_index:get_field("_MotionSequenceID") == 1,
+            target = target_name(call.hunter, layer, cancel_index:get_field("_ActionID")),
             allowed = (sdk.to_int64(retval) & 1) == 1,
         }
         local answer = nil
         answering = true
-        for _, fn in ipairs(callbacks) do
-            local ok, result = pcall(fn, q)
+        for _, callback in ipairs(callbacks) do
+            local ok, returned = pcall(callback, question)
             if not ok then
-                log.error("[helpers] on_cancel: " .. tostring(result))
-            elseif result ~= nil then
-                answer = result
+                log.error("[helpers] on_cancel: " .. tostring(returned))
+            elseif returned ~= nil then
+                answer = returned
             end
         end
         answering = false
-        if answer == nil or answer == q.allowed then return retval end
+        if answer == nil or answer == question.allowed then return retval end
         return sdk.to_ptr(answer and 1 or 0)
     end)
 end
@@ -249,12 +262,14 @@ local function install()
     hooked = true
     hook("checkCancelMotion(app.ACTION_CANCEL_INDEX, System.Boolean)", false)
     hook("checkPreCancelMotion(app.ACTION_CANCEL_INDEX)", true)
-    re.on_application_entry("UpdateMotionFrame", function() answers = {} end)
+    re.on_application_entry("UpdateMotionFrame", function()
+        answers = {}
+    end)
 end
 
-function H.on_cancel(fn)
+function H.on_cancel(callback)
     install()
-    callbacks[#callbacks + 1] = fn
+    callbacks[#callbacks + 1] = callback
 end
 end
 -- action: read the current action, find actions by class name, change action
@@ -316,14 +331,18 @@ end
 function H.action_name(category, index, layer)
     local key = category .. ":" .. index
     local index_table = names(layer)
-    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    if index_table and not index_table.by_id[key] and category >= 0 then
+        index_table = names(layer, true)
+    end
     return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
-    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
+    if index_table and not index_table.by_name[name] then
+        index_table = names(layer, true)
+    end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -334,7 +353,9 @@ end
 function H.action_names(layer)
     local index_table = names(layer)
     local list = {}
-    for name in pairs(index_table and index_table.by_name or {}) do list[#list + 1] = name end
+    for name in pairs(index_table and index_table.by_name or {}) do
+        list[#list + 1] = name
+    end
     table.sort(list)
     return list
 end
@@ -385,9 +406,9 @@ do
 --   normal  the command's input happened
 --   cancel  the input happened inside the command's cancel window (what attack branches use)
 --   keep    the button is held
--- H.on_commands(fn) runs fn() each frame right after the bitsets are written and before the
--- action table reads them. Inside fn, read with H.command(kind, cmd) and change with
--- H.set_command(kind, cmd, on): off blocks an input, on injects it (an injected cancel bit is a
+-- H.on_commands(callback) runs callback() each frame right after the bitsets are written and
+-- before the action table reads them. Inside it, read with H.command(kind, command) and change with
+-- H.set_command(kind, command, on): off blocks an input, on injects it (an injected cancel bit is a
 -- cancel window that opens exactly when you want).
 --
 -- Windows come from the current motion's cancel track (e.g. app.motion_track.Wp10Cancel): each
@@ -399,10 +420,14 @@ do
 -- action table takes the one it checks first, whatever the press order (USlash: dodge > triangle
 -- > circle, both ways). Some branches (circle from USlash) are registered "by case" by the table's
 -- prepare scan and do not show up here: no binding, no accepted press, yet they are pre-input too.
--- H.command_section(cmd) tells which part is open now, H.command_accepted(cmd) whether the current
--- action has an accepted press of cmd (only for commands bound the normal way).
+-- H.command_section(command) tells which part is open now, H.command_accepted(command) whether
+-- the current action has an accepted press of the command (only for commands bound the normal way).
 
-local KIND_FIELD = { normal = "_CommandResultNormal", cancel = "_CommandResultCancel", keep = "_CommandResultKeep" }
+local KIND_FIELD = {
+    normal = "_CommandResultNormal",
+    cancel = "_CommandResultCancel",
+    keep = "_CommandResultKeep",
+}
 local callbacks = {}
 local current_result = nil -- the master's cPlayerCommandResult, only set while callbacks run
 local hooked = false
@@ -417,20 +442,26 @@ end
 local function install()
     if hooked then return end
     hooked = true
-    sdk.hook(sdk.find_type_definition("app.cPlayerCommandResult"):get_method("mergeResult(app.cPlayerCommandController)"),
-    function(args)
-        if #callbacks > 0 then thread.get_hook_storage().command_result = args[2] end
+    sdk.hook(sdk.find_type_definition("app.cPlayerCommandResult")
+        :get_method("mergeResult(app.cPlayerCommandController)"), function(args)
+        if #callbacks > 0 then
+            thread.get_hook_storage().command_result = args[2]
+        end
     end, function(retval)
         local storage = thread.get_hook_storage()
-        local ptr = storage and storage.command_result
-        if not ptr then return retval end
+        local result_address = storage and storage.command_result
+        if not result_address then return retval end
         storage.command_result = nil
-        local result = master_result()
-        if not result or result:get_address() ~= sdk.to_int64(ptr) then return retval end
-        current_result = result
-        for _, fn in ipairs(callbacks) do
-            local ok, err = pcall(fn)
-            if not ok then log.error("[helpers] on_commands: " .. tostring(err)) end
+        local command_result = master_result()
+        if not command_result or command_result:get_address() ~= sdk.to_int64(result_address) then
+            return retval
+        end
+        current_result = command_result
+        for _, callback in ipairs(callbacks) do
+            local ok, err = pcall(callback)
+            if not ok then
+                log.error("[helpers] on_commands: " .. tostring(err))
+            end
         end
         current_result = nil
         return retval
@@ -450,7 +481,7 @@ end
 -- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list (its
 -- object and size); an empty result is not cached: read right after loading into the game, the
 -- list can lack commands it has later (a cached empty result left the item button unseen).
-local found = { addr = nil, size = nil, results = {} }
+local found = { address = nil, size = nil, results = {} }
 
 function H.find_commands(checker, button)
     local controller = master_command_controller()
@@ -458,8 +489,8 @@ function H.find_commands(checker, button)
     local list = holder and holder:get_field("_CommandList")
     if not list then return {} end
     local size = list:get_size()
-    if found.addr ~= list:get_address() or found.size ~= size then
-        found = { addr = list:get_address(), size = size, results = {} }
+    if found.address ~= list:get_address() or found.size ~= size then
+        found = { address = list:get_address(), size = size, results = {} }
     end
     local key = checker .. ":" .. tostring(button)
     if found.results[key] then return found.results[key] end
@@ -468,44 +499,48 @@ function H.find_commands(checker, button)
     local commands = {}
     for i = 0, size - 1 do
         local input = list:get_element(i)
-        local c = input and input:get_field("_CommandChecker")
-        if c and c:get_type_definition():get_full_name() == type_name then
-            local ok, index = pcall(c.get_field, c, "_ButtonIndex")
-            if button == nil or (ok and index == button) then commands[#commands + 1] = i end
+        local command_checker = input and input:get_field("_CommandChecker")
+        if command_checker and command_checker:get_type_definition():get_full_name() == type_name then
+            local ok, index = pcall(command_checker.get_field, command_checker, "_ButtonIndex")
+            if button == nil or (ok and index == button) then
+                commands[#commands + 1] = i
+            end
         end
     end
-    if #commands > 0 then found.results[key] = commands end
+    if #commands > 0 then
+        found.results[key] = commands
+    end
     return commands
 end
 
-function H.on_commands(fn)
+function H.on_commands(callback)
     install()
-    callbacks[#callbacks + 1] = fn
+    callbacks[#callbacks + 1] = callback
 end
 
 -- kind: "normal", "cancel" or "keep". Outside on_commands it reads the last frame's result.
-function H.command(kind, cmd)
-    local result = current_result or master_result()
-    local bits = result and result:get_field(KIND_FIELD[kind])
-    return bits ~= nil and bits:call("isOn(System.Int32)", cmd)
+function H.command(kind, command)
+    local command_result = current_result or master_result()
+    local bits = command_result and command_result:get_field(KIND_FIELD[kind])
+    return bits ~= nil and bits:call("isOn(System.Int32)", command)
 end
 
 -- only inside an on_commands callback
-function H.set_command(kind, cmd, on)
+function H.set_command(kind, command, on)
     local bits = current_result and current_result:get_field(KIND_FIELD[kind])
     if not bits then return false end
-    bits:call(on and "on(System.Int32)" or "off(System.Int32)", cmd)
+    bits:call(on and "on(System.Int32)" or "off(System.Int32)", command)
     return true
 end
 
 -- The command's window now: "cancel", "pre" (pre-input only), "none" (a press is dropped),
 -- or nil when the current action does not bind the command at all.
-function H.command_section(cmd)
+function H.command_section(command)
     local controller = master_command_controller()
     local hunter = H.master_hunter()
     if not (controller and hunter) then return nil end
     for layer = 0, 1 do
-        local bound = controller:call("getCancelIndex", layer, cmd)
+        local bound = controller:call("getCancelIndex", layer, command)
         if bound and bound:call("get_IsValid") then
             local index = bound:get_field("_CancelIndex")
             if hunter:call("checkCancelMotion", index, false) then return "cancel" end
@@ -518,16 +553,16 @@ end
 
 -- The current action already has a press of the command that the game accepted
 -- (made inside its pre-input or cancel window). Cleared when the action changes.
-function H.command_accepted(cmd)
+function H.command_accepted(command)
     local controller = master_command_controller()
     local holder = controller and controller:get_field("_CommandHolder")
     local list = holder and holder:get_field("_CommandList")
-    local input = list and list:get_element(cmd)
-    local infos = input and input:get_field("_InputInfo")
-    if not infos then return false end
-    for i = 0, infos:get_size() - 1 do
-        local info = infos:get_element(i)
-        if info and info:get_field("_Pushed") then return true end
+    local input = list and list:get_element(command)
+    local input_infos = input and input:get_field("_InputInfo")
+    if not input_infos then return false end
+    for i = 0, input_infos:get_size() - 1 do
+        local input_info = input_infos:get_element(i)
+        if input_info and input_info:get_field("_Pushed") then return true end
     end
     return false
 end
@@ -538,31 +573,38 @@ do
 local app_language_to_code = {}
 do
     local names = {
-        ENGLISH = "en", JAPANESE = "jp", FRENCH = "fr",
-        SIMPLELIFIED_CHINESE = "zh", TRANSITIONAL_CHINESE = "zh",
+        ENGLISH = "en",
+        JAPANESE = "jp",
+        FRENCH = "fr",
+        SIMPLELIFIED_CHINESE = "zh",
+        TRANSITIONAL_CHINESE = "zh",
     }
-    for name, value in pairs(H.enum("app.LanguageDef.LANGUAGE_APP")) do
-        if names[name] then app_language_to_code[value] = names[name] end
+    for name, language in pairs(H.enum("app.LanguageDef.LANGUAGE_APP")) do
+        if names[name] then
+            app_language_to_code[language] = names[name]
+        end
     end
 end
 
 local get_text_language_method = nil
 do
-    local td = sdk.find_type_definition("app.OptionUtil")
-    get_text_language_method = td and td:get_method("getTextLanguage()")
+    local option_util = sdk.find_type_definition("app.OptionUtil")
+    get_text_language_method = option_util and option_util:get_method("getTextLanguage()")
 end
 
 -- the game's text language as a code ("en", "zh", "jp", "fr"), "en" if unknown
 function H.game_language()
     if not get_text_language_method then return "en" end
-    local ok, value = pcall(get_text_language_method.call, get_text_language_method, nil)
-    return ok and app_language_to_code[value] or "en"
+    local ok, language = pcall(get_text_language_method.call, get_text_language_method, nil)
+    return ok and app_language_to_code[language] or "en"
 end
 
 -- setting: "auto" or a code; texts: { en = {...}, zh = {...} } -> the code to use
 function H.ui_language(setting, texts)
     local code = setting
-    if code == nil or code == "auto" then code = H.game_language() end
+    if code == nil or code == "auto" then
+        code = H.game_language()
+    end
     if texts[code] then return code end
     return "en"
 end
