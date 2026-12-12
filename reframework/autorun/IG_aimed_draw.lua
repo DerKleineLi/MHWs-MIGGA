@@ -1,5 +1,6 @@
 --[[
 Insect Glaive Aimed Draw
+
 Aim the kinsect towards the center of the screen when drawing the weapon with R2.
 
 How it works:
@@ -10,7 +11,8 @@ hunter's doEnter runs, this mod makes exactly those comparisons (same thread, on
 a special draw action) report "not equal", so the game takes its own aim branch.
 --]]
 
--- config
+-- --- Config ---
+
 local CONFIG_FILENAME = "IGAimedDraw_settings.json"
 
 local LANGUAGE_CODES = { "auto", "en", "zh" }
@@ -38,8 +40,12 @@ local config = {
 do
     local saved = json.load_file(CONFIG_FILENAME)
     if type(saved) == "table" then
-        if type(saved.enabled) == "boolean" then config.enabled = saved.enabled end
-        if saved.language == "auto" or texts[saved.language] then config.language = saved.language end
+        if type(saved.enabled) == "boolean" then
+            config.enabled = saved.enabled
+        end
+        if saved.language == "auto" or texts[saved.language] then
+            config.language = saved.language
+        end
     end
 end
 
@@ -47,13 +53,15 @@ end
 local app_language_to_code = {}
 do
     local names = { ENGLISH = "en", SIMPLELIFIED_CHINESE = "zh", TRANSITIONAL_CHINESE = "zh" }
-    local td = sdk.find_type_definition("app.LanguageDef.LANGUAGE_APP")
-    if td then
-        for _, field in ipairs(td:get_fields()) do
+    local language_type = sdk.find_type_definition("app.LanguageDef.LANGUAGE_APP")
+    if language_type then
+        for _, field in ipairs(language_type:get_fields()) do
             local code = names[field:get_name()]
             if code and field:is_static() then
-                local ok, value = pcall(field.get_data, field, nil)
-                if ok and type(value) == "number" then app_language_to_code[value] = code end
+                local ok, language_id = pcall(field.get_data, field, nil)
+                if ok and type(language_id) == "number" then
+                    app_language_to_code[language_id] = code
+                end
             end
         end
     end
@@ -61,22 +69,22 @@ end
 
 local get_text_language_method = nil
 do
-    local td = sdk.find_type_definition("app.OptionUtil")
-    get_text_language_method = td and td:get_method("getTextLanguage()")
+    local option_util_type = sdk.find_type_definition("app.OptionUtil")
+    get_text_language_method = option_util_type and option_util_type:get_method("getTextLanguage()")
 end
 
 local function ui_language()
     if config.language ~= "auto" then return texts[config.language] and config.language or "en" end
     if not get_text_language_method then return "en" end
-    local ok, value = pcall(get_text_language_method.call, get_text_language_method, nil)
-    return ok and app_language_to_code[value] or "en"
+    local ok, app_language = pcall(get_text_language_method.call, get_text_language_method, nil)
+    return ok and app_language_to_code[app_language] or "en"
 end
 
 -- special draw actions, resolved by class name from the hunter's action list
 local SPECIAL_DRAW_CLASSES = { cWpSpOn = true, cWpMoveSpOn = true }
 
 local special_draw_ids = nil      -- set of "category:index"
-local special_draw_list_addr = nil -- action list the ids were resolved from
+local special_draw_list_address = nil -- action list the ids were resolved from
 local warned_missing = false
 
 local function resolve_special_draw_ids(hunter)
@@ -85,8 +93,8 @@ local function resolve_special_draw_ids(hunter)
     local list = controller:get_field("_ActionList")
     if not list then return nil end
 
-    local addr = list:get_address()
-    if special_draw_ids and special_draw_list_addr == addr then return special_draw_ids end
+    local list_address = list:get_address()
+    if special_draw_ids and special_draw_list_address == list_address then return special_draw_ids end
 
     local ids, found = {}, 0
     for category = 0, list:call("get_Count") - 1 do
@@ -110,11 +118,12 @@ local function resolve_special_draw_ids(hunter)
         return nil
     end
     special_draw_ids = ids
-    special_draw_list_addr = addr
+    special_draw_list_address = list_address
     return ids
 end
 
--- core
+-- --- Core ---
+
 local enter_thread = nil -- thread id while the master hunter's cInsectAttack.doEnter runs
 
 sdk.hook(sdk.find_type_definition("app.Wp10SubAction.cInsectAttack"):get_method("doEnter()"),
@@ -137,8 +146,8 @@ end, function(retval)
     return retval
 end)
 
-local function is_special_draw(ptr)
-    local ok, id = pcall(sdk.to_valuetype, ptr, "ace.ACTION_ID")
+local function is_special_draw(action_id_pointer)
+    local ok, id = pcall(sdk.to_valuetype, action_id_pointer, "ace.ACTION_ID")
     if not ok or not id then return false end
     return special_draw_ids[id:get_field("_Category") .. ":" .. id:get_field("_Index")] == true
 end
@@ -160,19 +169,27 @@ end, function(retval)
     return retval
 end)
 
--- ui
+-- --- UI ---
+
 re.on_draw_ui(function()
-    local t = texts[ui_language()]
+    local text = texts[ui_language()]
     -- "###" keeps the node's id (and its open state) when the language changes
-    if imgui.tree_node(t.title .. "###IGAimedDraw") then
+    if imgui.tree_node(text.title .. "###IGAimedDraw") then
         local changed
-        changed, config.enabled = imgui.checkbox(t.enabled .. "###IGAimedDrawEnabled", config.enabled)
+        changed, config.enabled = imgui.checkbox(text.enabled .. "###IGAimedDrawEnabled", config.enabled)
 
         local language_index = 1
-        for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
+        for index, code in ipairs(LANGUAGE_CODES) do
+            if code == config.language then
+                language_index = index
+            end
+        end
         local new_index
-        changed, new_index = imgui.combo(t.language_label .. "###IGAimedDrawLanguage", language_index, { t.lang_auto, "English", "中文" })
-        if changed then config.language = LANGUAGE_CODES[new_index] end
+        changed, new_index = imgui.combo(text.language_label .. "###IGAimedDrawLanguage", language_index,
+            { text.lang_auto, "English", "中文" })
+        if changed then
+            config.language = LANGUAGE_CODES[new_index]
+        end
 
         imgui.tree_pop()
     end
