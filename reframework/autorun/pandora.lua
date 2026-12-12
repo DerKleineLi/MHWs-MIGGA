@@ -78,19 +78,24 @@ local function controller(hunter, layer)
 end
 
 -- class name -> list of {category, index}, rebuilt when the action list object or the weapon
--- changes (switching weapons refills the same list object)
+-- changes (switching weapons refills the same list object), and when a lookup misses (at most
+-- once a second): built right after loading into the game, the list can still be unfilled
 local name_index = {}
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function names(layer)
+local function names(layer, refresh)
     layer = layer or H.LAYER_BASE
     local hunter = H.master_hunter()
     local list = hunter and controller(hunter, layer):get_field("_ActionList")
     if not list then return nil end
     local weapon = hunter:get_WeaponType()
     local index = name_index[layer]
-    if index and index.addr == list:get_address() and index.weapon == weapon then return index end
+    if index and index.addr == list:get_address() and index.weapon == weapon
+        and not (refresh and os.clock() - index.built >= REBUILD_AFTER) then
+        return index
+    end
 
-    index = { addr = list:get_address(), weapon = weapon, by_name = {}, by_id = {} }
+    index = { addr = list:get_address(), weapon = weapon, built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -117,13 +122,16 @@ end
 
 -- class full name of an action, e.g. "app.Wp10Action.cBatonVSlash"
 function H.action_name(category, index, layer)
+    local key = category .. ":" .. index
     local index_table = names(layer)
-    return index_table and index_table.by_id[category .. ":" .. index]
+    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
+    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -190,6 +198,12 @@ do
 --   5. 3 or 4 with its last words dropped              cSelfJumpNoCombo -> SELF_JUMP
 -- Digits count as words (cBatonMoveAttack2 -> BATON_MOVE_ATTACK_TWO).
 -- Classes with no guide entry (idle, damage, ...) or an empty text give nil.
+-- The Ascendance update moved the weapon guides into one data pack per weapon (a prefab in
+-- _DataPackList, loaded on demand) and added the expansion's moves in _ActionGuideName_WpNN_MR
+-- (ids WP10_EXP_...; the EXP_BOOST_ names carry markup: removed, the boost icon becomes a
+-- "（增幅）" / " (Boost)" suffix so a boost move differs from the plain one). The pack is
+-- loaded once: standby, then on a later frame one instance is created, its data kept and the
+-- instance destroyed. Until then the weapon's names are nil.
 
 local message_get, message_get_in = nil, nil
 do
@@ -201,10 +215,11 @@ end
 -- UI language code -> via.Language (zh = Simplified Chinese unless the game shows Traditional)
 local VIA_LANGUAGE = { jp = 0, en = 1, fr = 2, zh = 13 }
 
-local DIGIT_WORDS = { ["1"] = "one", ["2"] = "two", ["3"] = "three", ["4"] = "four", ["5"] = "five" }
+-- digits as words; "Ex" in class names is EXTRA in guide ids (cExNeutralTriAttack ~ EXTRA_NEUTRAL_TRI_ATTACK)
+local WORD_ALIASES = { ["1"] = "one", ["2"] = "two", ["3"] = "three", ["4"] = "four", ["5"] = "five", ex = "extra" }
 local function word(w)
     w = w:lower()
-    return DIGIT_WORDS[w] or w
+    return WORD_ALIASES[w] or w
 end
 
 local guides = {} -- "Wp10" / "Common" -> { exact = {key -> guid}, sorted = {key -> guid}, keys = {...} } or false
@@ -217,17 +232,61 @@ local function sorted_key(words)
     return table.concat(copy)
 end
 
--- the guide of a part, false if the game has none, nil while the game data is not loaded yet
-local function load_guide(part)
-    if guides[part] ~= nil then return guides[part] end
-    local manager = sdk.get_managed_singleton("app.VariousDataManager")
-    local setting = manager and manager:get_field("_Setting")
-    setting = setting and setting:get_field("_ActionGuideSetting")
-    if not setting then return nil end
-    guides[part] = false
-    local ok, data = pcall(setting.get_field, setting, "_ActionGuideName_" .. part)
-    local values = ok and data and data:call("get_Values")
-    if not values or values:get_size() == 0 then return false end
+local function field_of(object, name)
+    local ok, value = pcall(object.get_field, object, name)
+    return ok and value or nil
+end
+
+-- weapon data packs (Ascendance): part -> { prefab } while loading, the pack when loaded, false
+local packs = {}
+local pack_loader = false
+
+local function load_packs()
+    for part, state in pairs(packs) do
+        if type(state) == "table" and state.prefab then
+            local ok, ready = pcall(state.prefab.call, state.prefab, "get_Ready")
+            if ok and ready then
+                packs[part] = false
+                pcall(function()
+                    local object = state.prefab:call("instantiate(via.vec3)", Vector3f.new(0, -10000, 0))
+                    if not object then return end
+                    local holder = object:call("getComponent(System.Type)", sdk.typeof("app.ActionGuideDataPackHolder"))
+                    local pack = holder and holder:call("get_ActionGuideDataPack")
+                    if pack then packs[part] = { pack = pack:add_ref_permanent() } end
+                    object:call("destroy(via.GameObject)", object)
+                end)
+            end
+        end
+    end
+end
+
+-- the name lists of a part: { list, ... }, false if none, nil while loading
+local function name_lists(setting, part)
+    local direct = field_of(setting, "_ActionGuideName_" .. part)
+    if direct then return { direct, field_of(setting, "_ActionGuideName_" .. part .. "_MR") } end
+    local weapon = tonumber(part:match("^Wp(%d+)$") or "")
+    local list = weapon and field_of(setting, "_DataPackList")
+    if not list then return false end
+    local state = packs[part]
+    if state == nil then
+        local ok, prefab = pcall(list.call, list, "getPrefab", weapon)
+        if not (ok and prefab) then packs[part] = false return false end
+        prefab:call("set_Standby", true)
+        packs[part] = { prefab = prefab:add_ref_permanent() }
+        if not pack_loader then
+            pack_loader = true
+            re.on_frame(load_packs)
+        end
+        return nil
+    end
+    if state == false then return false end
+    if not state.pack then return nil end
+    return { field_of(state.pack, "_ActionGuideName_" .. part), field_of(state.pack, "_ActionGuideName_" .. part .. "_MR") }
+end
+
+local function add_names(guide, data)
+    local values = data and data:call("get_Values")
+    if not values or values:get_size() == 0 then return end
 
     local id_names = {}
     local enum_type = values:get_element(0):get_type_definition():get_field("_Action"):get_type()
@@ -238,13 +297,13 @@ local function load_guide(part)
         end
     end
 
-    local guide = { exact = {}, sorted = {}, keys = {} }
     for i = 0, values:get_size() - 1 do
         local entry = values:get_element(i)
         local name = entry and id_names[entry:get_field("_Action")]
+        name = name and name:gsub("^WP%d+_", ""):gsub("^COMMON_", ""):gsub("^EXP_", "")
         if name then
             local words = {}
-            for w in name:gsub("^WP%d+_", ""):gsub("^COMMON_", ""):gmatch("[^_]+") do words[#words + 1] = word(w) end
+            for w in name:gmatch("[^_]+") do words[#words + 1] = word(w) end
             local key = table.concat(words)
             local guid = entry:get_field("_ActionName")
             if guide.exact[key] == nil then
@@ -253,8 +312,33 @@ local function load_guide(part)
             end
             local skey = sorted_key(words)
             if guide.sorted[skey] == nil then guide.sorted[skey] = guid end
+            -- a boost move also answers for its plain name when that has none (猎虫连斩)
+            if words[1] == "boost" and #words > 1 then
+                local plain = table.concat(words, "", 2)
+                if guide.exact[plain] == nil then
+                    guide.exact[plain] = guid
+                    guide.keys[#guide.keys + 1] = plain
+                end
+            end
         end
     end
+end
+
+-- the guide of a part, false if the game has none, nil while the game data is not loaded yet
+local function load_guide(part)
+    if guides[part] ~= nil then return guides[part] end
+    local manager = sdk.get_managed_singleton("app.VariousDataManager")
+    local setting = manager and manager:get_field("_Setting")
+    setting = setting and setting:get_field("_ActionGuideSetting")
+    if not setting then return nil end
+    local lists = name_lists(setting, part)
+    if lists == nil then return nil end
+    guides[part] = false
+    if not lists then return false end
+
+    local guide = { exact = {}, sorted = {}, keys = {} }
+    for i = 1, 2 do add_names(guide, lists[i]) end -- the base list first: its names win
+    if #guide.keys == 0 then return false end
     guides[part] = guide
     return guide
 end
@@ -295,7 +379,17 @@ local function text_of(guid, code)
     else
         ok, text = pcall(message_get.call, message_get, nil, guid)
     end
-    if ok and type(text) == "string" and text ~= "" then return text end
+    if ok and type(text) == "string" then
+        local boost = text:find("<ICON BOOST>", 1, true) ~= nil
+        text = text:gsub("<[^>]*>", "") -- markup such as <COLOR ...> and <ICON BOOST>
+        if text ~= "" then
+            if boost then
+                local shown = code or (H.game_language and H.game_language())
+                text = text .. (shown == "zh" and "（增幅）" or " (Boost)")
+            end
+            return text
+        end
+    end
     return nil
 end
 
@@ -319,7 +413,7 @@ function H.move_name(class_name, code)
             parts[#parts + 1] = "Common"
             for _, part in ipairs(parts) do
                 local guide = load_guide(part)
-                if guide == nil then loaded = false end
+                if guide == nil then loaded = false break end -- wait for it: a later part may match loosely
                 local g = guide and match(guide, key, words)
                 if g and text_of(g) then guid = g break end
             end
@@ -337,9 +431,10 @@ end
 -- frame, each of its shoot args is registered and fired after its delay (counted in the hunter's
 -- time, so hit stop and pauses wait too).
 -- Shells of another weapon are fired by a shell controller of our own for that weapon: its shell
--- list (and shell sound data) are loaded directly from the weapon's .user files, owned by the
--- current weapon's shell owner, and rebuilt when the weapon object changes. Nothing of the current
--- weapon is swapped, and no Weapon Caching is needed.
+-- list (and shell sound data) are read from the weapon's .user files (loaded by putting prefabs of
+-- that weapon from the player catalog on standby), owned by the current weapon's shell owner, and
+-- rebuilt when the weapon object changes. Nothing of the current weapon is swapped, and no Weapon
+-- Caching is needed.
 
 --------------------------------
 -- utilities
@@ -636,35 +731,117 @@ local function shell_list_names(list)
     return names, ids
 end
 
-local function load_shell_source(weapon)
-    local source = shell_sources[weapon]
-    if source then return source end
-    source = { names = {}, ids = {} }
-    if weapon == -1 then
-        local hunter = H.master_hunter()
-        local controller = hunter and hunter._ShellCreateController
-        source.list = controller and controller:get_ShellList()
-        if not source.list then return source end -- not cached: try again later
-    else
-        local folder = weapon_folder(weapon)
-        local ok, list = pcall(sdk.create_userdata, "ace.user_data.ShellList",
-            "GameDesign/Player/ActionData/" .. folder .. "/Shell/" .. folder .. "ShellList.user")
-        if ok and list then source.list = list:add_ref_permanent() end
+-- Another weapon's .user files are only filled while the game has them loaded; until a weapon of
+-- that type was equipped this session they came back empty (Weapon Caching used to equip each
+-- weapon for a moment). Two prefabs from the game's player catalog load them, put on standby (no
+-- object is created): the weapon type's equip-use assets for its shell list, and one of its
+-- models for its shell sounds. The files are read again on later calls until they have entries.
+local function weapon_catalog()
+    local player_manager = sdk.get_managed_singleton("app.PlayerManager")
+    return player_manager and player_manager:get_Catalog()
+end
 
-        local sound_folder = (weapon == 12 or weapon == 13) and "Wp12_13" or folder
-        local ok2, sound = pcall(sdk.create_userdata, "app.snd_user_data.SoundShellListData",
-            "Sound/UserData/39_Shell/Weapon/" .. sound_folder .. "/" .. folder .. "_ShellListData.user")
-        if ok2 and sound then
-            source.sound = sound:add_ref_permanent()
-            local data_list = source.sound:get_field("_DataList")
-            for i = 0, (data_list and data_list:get_Count() or 0) - 1 do
-                local sound_data = data_list:get_Item(i)
-                if sound_data then sound_data_by_hash[sound_data:get_NameHash()] = sound_data end
-            end
+-- the equip-use assets of a weapon type (the catalog's resident prefab for that type)
+local function weapon_assets_prefab(weapon)
+    local catalog = weapon_catalog()
+    local resident = catalog and catalog:get_field("_WeaponsResident")
+    if not resident then return nil end
+    for name, value in pairs(H.enum("app.WeaponDef.TYPE")) do
+        if value == weapon then
+            local ok, prefab = pcall(resident.get_field, resident, "_" .. name)
+            return ok and prefab or nil
         end
     end
-    source.names, source.ids = shell_list_names(source.list)
-    shell_sources[weapon] = source
+    return nil
+end
+
+-- one model of a weapon type
+local function weapon_model_prefab(weapon)
+    local catalog = weapon_catalog()
+    local packs = catalog and catalog:get_field("_AllWeaponPack")
+    local pack = packs and weapon < packs:get_size() and packs:get_element(weapon)
+    local packages = pack and pack:get_field("<WeaponPackages>k__BackingField")
+    if not packages then return nil end
+    local enumerator = packages:GetEnumerator()
+    while enumerator:MoveNext() do
+        local package = enumerator:get_Current():get_Value()
+        local prefab = package and package:get_field("_Prefab")
+        if prefab then return prefab end
+    end
+    return nil
+end
+
+-- reads a weapon's .user file through a loader { prefab, done }: returns the file once it has
+-- entries; otherwise puts the prefab on standby, and gives up when the file is still empty after
+-- the prefab is loaded (a weapon without shells)
+local function read_loaded(loader, find_prefab, type_name, path, entries_of)
+    if loader.done then return nil end
+    if loader.prefab and not loader.prefab:call("get_Ready") then return nil end
+    local ok, data = pcall(sdk.create_userdata, type_name, path)
+    local entries = ok and data and entries_of(data)
+    if entries and entries:get_Count() > 0 then
+        loader.done = true
+        return data:add_ref_permanent(), entries
+    end
+    if loader.prefab then
+        loader.done = true
+        return nil
+    end
+    local prefab = find_prefab()
+    if not prefab then
+        loader.done = true
+        return nil
+    end
+    prefab:call("set_Standby", true)
+    loader.prefab = prefab:add_ref_permanent()
+    return nil
+end
+
+local function load_shell_list(source, weapon)
+    if source.list then return end
+    local folder = weapon_folder(weapon)
+    local list = read_loaded(source.list_loader, function() return weapon_assets_prefab(weapon) end,
+        "ace.user_data.ShellList", "GameDesign/Player/ActionData/" .. folder .. "/Shell/" .. folder .. "ShellList.user",
+        function(data) return data:get_DataList() end)
+    if not list then return end
+    source.list = list
+    source.names, source.ids = shell_list_names(list)
+end
+
+local function load_shell_sound(source, weapon)
+    if source.sound then return end
+    local folder = weapon_folder(weapon)
+    local sound_folder = (weapon == 12 or weapon == 13) and "Wp12_13" or folder
+    local sound, data_list = read_loaded(source.sound_loader, function() return weapon_model_prefab(weapon) end,
+        "app.snd_user_data.SoundShellListData",
+        "Sound/UserData/39_Shell/Weapon/" .. sound_folder .. "/" .. folder .. "_ShellListData.user",
+        function(data) return data:get_field("_DataList") end)
+    if not sound then return end
+    source.sound = sound
+    for i = 0, data_list:get_Count() - 1 do
+        local sound_data = data_list:get_Item(i)
+        if sound_data then sound_data_by_hash[sound_data:get_NameHash()] = sound_data end
+    end
+end
+
+local function load_shell_source(weapon)
+    local source = shell_sources[weapon]
+    if not source and weapon == -1 then
+        local hunter = H.master_hunter()
+        local controller = hunter and hunter._ShellCreateController
+        local list = controller and controller:get_ShellList()
+        if not list then return { names = {}, ids = {} } end -- not cached: try again later
+        source = { list = list }
+        source.names, source.ids = shell_list_names(list)
+        shell_sources[weapon] = source
+    elseif not source then
+        source = { names = {}, ids = {}, list_loader = {}, sound_loader = {} }
+        shell_sources[weapon] = source
+    end
+    if weapon ~= -1 then
+        load_shell_list(source, weapon)
+        load_shell_sound(source, weapon)
+    end
     return source
 end
 
@@ -944,7 +1121,10 @@ re.on_application_entry("UpdateMotionFrame", function()
     end
 end)
 
-re.on_frame(function()
+-- shells are fired in the game update, never from re.on_frame (during rendering): in Ascendance,
+-- support shells fired there that hit the hunter in the air left the model stuck in that pose
+-- (the joints were set back every frame between PrepareRendering and BeginRendering), until restart
+re.on_application_entry("LateUpdateBehavior", function()
     if #registered_shells == 0 then return end
     local current_motion, current_sub_motion = get_motion(0), get_motion(3)
     local remaining = {}
@@ -968,9 +1148,9 @@ re.on_frame(function()
     registered_shells = remaining
 end)
 
--- build the controllers the enabled presets need before their first shot
+-- build the controllers the enabled presets need before their first shot (in the game update too)
 local needed_weapons_checked = 0
-re.on_frame(function()
+re.on_application_entry("LateUpdateBehavior", function()
     local now = os.clock()
     if now - needed_weapons_checked < 1.0 then return end
     needed_weapons_checked = now
@@ -991,7 +1171,10 @@ re.on_frame(function()
             end
         end
     end
-    for weapon in pairs(needed) do pcall(controller_for, weapon) end
+    for weapon in pairs(needed) do
+        pcall(controller_for, weapon)
+        pcall(load_shell_source, weapon) -- its sounds, if they were not ready when the controller was built
+    end
 end)
 
 --------------------------------

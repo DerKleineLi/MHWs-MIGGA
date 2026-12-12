@@ -12,19 +12,24 @@ local function controller(hunter, layer)
 end
 
 -- class name -> list of {category, index}, rebuilt when the action list object or the weapon
--- changes (switching weapons refills the same list object)
+-- changes (switching weapons refills the same list object), and when a lookup misses (at most
+-- once a second): built right after loading into the game, the list can still be unfilled
 local name_index = {}
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function names(layer)
+local function names(layer, refresh)
     layer = layer or H.LAYER_BASE
     local hunter = H.master_hunter()
     local list = hunter and controller(hunter, layer):get_field("_ActionList")
     if not list then return nil end
     local weapon = hunter:get_WeaponType()
     local index = name_index[layer]
-    if index and index.addr == list:get_address() and index.weapon == weapon then return index end
+    if index and index.addr == list:get_address() and index.weapon == weapon
+        and not (refresh and os.clock() - index.built >= REBUILD_AFTER) then
+        return index
+    end
 
-    index = { addr = list:get_address(), weapon = weapon, by_name = {}, by_id = {} }
+    index = { addr = list:get_address(), weapon = weapon, built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -51,13 +56,16 @@ end
 
 -- class full name of an action, e.g. "app.Wp10Action.cBatonVSlash"
 function H.action_name(category, index, layer)
+    local key = category .. ":" .. index
     local index_table = names(layer)
-    return index_table and index_table.by_id[category .. ":" .. index]
+    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
+    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end

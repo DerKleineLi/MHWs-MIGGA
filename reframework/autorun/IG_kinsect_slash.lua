@@ -15,7 +15,13 @@ How it works (measured):
   467; from frame 40 (or 467) the mod plays the fall motion 190 instead (helpers: play_motions, looped) inside the same
   action, flying along the camera direction while slowing down; the game lands it by itself
   (cSelfJumpLand).
-- "lagged": the hit came while R1 was still held, the jump follows the release.
+- "lagged": the hit came while R1 was still held, the jump follows the release. A release within
+  release_grace frames of the hit (real time, 1/60 s: hit stop does not stretch it) still counts as
+  released before the hit for the enemy step direction (the hit can land almost as R1 is pressed).
+  The wound-flinch option is decided at the hit itself, so it keeps the strict meaning.
+- The glaive counts aerial focus strikes (_AirAimAttackCount, raised by the strike action itself,
+  reset on landing) and offers no more after 3: "Unlimited kinsect slashes" sets it back to 2
+  each frame (strikes after the third count as the third).
 - Time is counted in game frames (the hunter's DeltaTime, 1 = 1/60 s).
 --]]
 
@@ -63,19 +69,24 @@ local function controller(hunter, layer)
 end
 
 -- class name -> list of {category, index}, rebuilt when the action list object or the weapon
--- changes (switching weapons refills the same list object)
+-- changes (switching weapons refills the same list object), and when a lookup misses (at most
+-- once a second): built right after loading into the game, the list can still be unfilled
 local name_index = {}
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function names(layer)
+local function names(layer, refresh)
     layer = layer or H.LAYER_BASE
     local hunter = H.master_hunter()
     local list = hunter and controller(hunter, layer):get_field("_ActionList")
     if not list then return nil end
     local weapon = hunter:get_WeaponType()
     local index = name_index[layer]
-    if index and index.addr == list:get_address() and index.weapon == weapon then return index end
+    if index and index.addr == list:get_address() and index.weapon == weapon
+        and not (refresh and os.clock() - index.built >= REBUILD_AFTER) then
+        return index
+    end
 
-    index = { addr = list:get_address(), weapon = weapon, by_name = {}, by_id = {} }
+    index = { addr = list:get_address(), weapon = weapon, built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -102,13 +113,16 @@ end
 
 -- class full name of an action, e.g. "app.Wp10Action.cBatonVSlash"
 function H.action_name(category, index, layer)
+    local key = category .. ":" .. index
     local index_table = names(layer)
-    return index_table and index_table.by_id[category .. ":" .. index]
+    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
+    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -302,16 +316,22 @@ end
 local INSECT_ACTION_ID_TYPE = sdk.find_type_definition("ace.ACTION_ID")
 
 -- class name -> {category, index} (the first one when a class is used twice, e.g. cBack: ordered
--- recall first, auto recall second), rebuilt when the kinsect's action list object changes
-local insect_index = { addr = nil, by_name = {}, by_id = {} }
+-- recall first, auto recall second), rebuilt when the kinsect's action list object changes, and
+-- when a lookup misses (at most once a second): built right after loading into the game, the
+-- list can still be unfilled (that left every kinsect action "not found" until a script reset)
+local insect_index = { addr = nil, built = 0, by_name = {}, by_id = {} }
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function insect_names(insect)
+local function insect_names(insect, refresh)
     local controller = insect and insect:call("get_ActionController")
     local list = controller and controller:get_field("_ActionList")
     if not list then return nil end
-    if insect_index.addr == list:get_address() then return insect_index end
+    if insect_index.addr == list:get_address()
+        and not (refresh and os.clock() - insect_index.built >= REBUILD_AFTER) then
+        return insect_index
+    end
 
-    local index = { addr = list:get_address(), by_name = {}, by_id = {} }
+    local index = { addr = list:get_address(), built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -329,8 +349,10 @@ end
 
 -- class full name of a kinsect action id, e.g. "app.Wp10InsectAction.cIdle"
 function H.insect_action_name(category, index)
+    local key = category .. ":" .. index
     local names = insect_names(H.master_insect())
-    return names and names.by_id[category .. ":" .. index]
+    if names and not names.by_id[key] and category >= 0 then names = insect_names(H.master_insect(), true) end
+    return names and names.by_id[key]
 end
 
 -- class full name of the kinsect's current action
@@ -345,6 +367,7 @@ end
 -- class full name -> category, index (nil if the kinsect has no such action)
 function H.find_insect_action(name)
     local index = insect_names(H.master_insect())
+    if index and not index.by_name[name] then index = insect_names(H.master_insect(), true) end
     local id = index and index.by_name[name]
     if not id then return nil end
     return id[1], id[2]
@@ -432,21 +455,26 @@ end
 
 -- Command numbers by checker: H.find_commands("1Trigger", 6) -> { 18, 112 } (every command that
 -- triggers on button 6, the item button). checker: the part after "app.cPlayerCommandChecker_".
--- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list.
-local found = { addr = nil, results = {} }
+-- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list (its
+-- object and size); an empty result is not cached: read right after loading into the game, the
+-- list can lack commands it has later (a cached empty result left the item button unseen).
+local found = { addr = nil, size = nil, results = {} }
 
 function H.find_commands(checker, button)
     local controller = master_command_controller()
     local holder = controller and controller:get_field("_CommandHolder")
     local list = holder and holder:get_field("_CommandList")
     if not list then return {} end
-    if found.addr ~= list:get_address() then found = { addr = list:get_address(), results = {} } end
+    local size = list:get_size()
+    if found.addr ~= list:get_address() or found.size ~= size then
+        found = { addr = list:get_address(), size = size, results = {} }
+    end
     local key = checker .. ":" .. tostring(button)
     if found.results[key] then return found.results[key] end
 
     local type_name = "app.cPlayerCommandChecker_" .. checker
     local commands = {}
-    for i = 0, list:get_size() - 1 do
+    for i = 0, size - 1 do
         local input = list:get_element(i)
         local c = input and input:get_field("_CommandChecker")
         if c and c:get_type_definition():get_full_name() == type_name then
@@ -454,7 +482,7 @@ function H.find_commands(checker, button)
             if button == nil or (ok and index == button) then commands[#commands + 1] = i end
         end
     end
-    found.results[key] = commands
+    if #commands > 0 then found.results[key] = commands end
     return commands
 end
 
@@ -557,6 +585,7 @@ local OPTION_KEYS = {
     "enabled",
     "trigger_on_everything",
     "unlimited_jump",
+    "unlimited_strike",
     "fall_strike_chain",
     "recall_kinsect_tripple_up",
     "recall_kinsect_no_tripple_up",
@@ -577,6 +606,7 @@ local texts = {
         enabled = "Enabled",
         trigger_on_everything = "Enemy step and extract on any hit (not only monsters)",
         unlimited_jump = "Unlimited enemy steps (no 3-step limit)",
+        unlimited_strike = "Unlimited kinsect slashes (no 3-strike limit)",
         fall_strike_chain = "Chain another aerial focus strike while falling after a miss",
         kinsect = "Kinsect",
         recall_kinsect_tripple_up = "Recall kinsect before its colab attack (triple up)",
@@ -586,6 +616,7 @@ local texts = {
         movement = "Movement",
         enemy_step_direction_fix = "Enemy step goes up-back instead of straight up",
         enemy_step_direction_fix_lagged = "Enemy step goes up-back (R1 still held on hit)",
+        release_grace = "Release window after a hit (frames): releasing R1 this soon counts as before the hit",
         fall_direction_fix = "Keep the strike's momentum when falling",
         disable_scar_reaction = "No forced monster flinch on wound hits",
         disable_scar_reaction_lagged = "No forced monster flinch on wound hits (R1 still held on hit)",
@@ -597,6 +628,7 @@ local texts = {
         enabled = "启用",
         trigger_on_everything = "命中任何物体都触发舞踏和点灯",
         unlimited_jump = "无限舞踏（无视 3 次限制）",
+        unlimited_strike = "无限操虫斩（无视 3 次限制）",
         fall_strike_chain = "打空下落时可再接操虫斩",
         kinsect = "猎虫",
         recall_kinsect_tripple_up = "猎虫攻击前先召回（三灯）",
@@ -606,6 +638,7 @@ local texts = {
         movement = "移动",
         enemy_step_direction_fix = "修正舞踏方向（改为向后上）",
         enemy_step_direction_fix_lagged = "修正舞踏方向（命中时仍按住 R1 的情况下）",
+        release_grace = "命中后松开 R1 的容许时间（帧）：在此时间内松开视为命中前已松开",
         fall_direction_fix = "下落时保持惯性",
         disable_scar_reaction = "禁用击中伤口的怪物强制硬直",
         disable_scar_reaction_lagged = "禁用击中伤口的怪物强制硬直（命中时仍按住 R1 的情况下）",
@@ -616,6 +649,7 @@ local config = {
     enabled = true,
     trigger_on_everything = false,
     unlimited_jump = false,
+    unlimited_strike = false,
     fall_strike_chain = true,
     recall_kinsect_tripple_up = false,
     recall_kinsect_no_tripple_up = true,
@@ -626,14 +660,19 @@ local config = {
     fall_direction_fix = true,
     disable_scar_reaction = true,
     disable_scar_reaction_lagged = false,
+    release_grace = 6, -- frames (1/60 s) after the hit in which releasing R1 still counts as before it
     language = "auto",
 }
+local RELEASE_GRACE_MAX = 30
 
 do
     local saved = json.load_file(CONFIG_FILENAME)
     if type(saved) == "table" then
         for _, key in ipairs(OPTION_KEYS) do
             if type(saved[key]) == "boolean" then config[key] = saved[key] end
+        end
+        if type(saved.release_grace) == "number" then
+            config.release_grace = math.max(0, math.min(RELEASE_GRACE_MAX, math.floor(saved.release_grace)))
         end
         if saved.language == "auto" or texts[saved.language] then config.language = saved.language end
     end
@@ -655,6 +694,7 @@ local INSECT_RECALL = "app.Wp10InsectAction.cJumpSlashBack"
 local BANK = 20
 local STRIKE_MOTION = 466
 local MISS_MOTION = 467 -- the game's own fall after a strike that hit nothing (from about frame 41 of 466)
+local AIR_STRIKE_LIMIT = 3 -- aerial focus strikes before landing (_AirAimAttackCount)
 local STRIKE_FALL_FRAME = 40 -- start the fall here, before the game switches to 467
 -- during the fall a strike press (focus mode held + R1: the command the jump uses for the strike)
 -- starts a new strike this long after the fall began; the strike action's own pass never offers it
@@ -669,7 +709,7 @@ local game_frames = 0.0 -- the hunter's DeltaTime added up
 local last_action = nil
 
 local released = false -- R1 released since the strike started
-local jump = nil        -- { lagged }: hit a target, jump off once R1 is released
+local jump = nil        -- { lagged, hit_at }: hit a target, jump off once R1 is released (hit_at: os.clock)
 local step = nil        -- { lagged, started }: the enemy step the mod requested
 local fall = nil        -- { start, dir, fade, seq }: the fall motion the mod plays (looping sequence)
 
@@ -821,6 +861,14 @@ re.on_application_entry("UpdateMotionFrame", function()
     local dt = hunter:get_DeltaTime()
     game_frames = game_frames + dt
 
+    if config.unlimited_strike then
+        local weapon = hunter:get_WeaponHandling()
+        local ok, count = pcall(weapon and weapon.get_field, weapon, "_AirAimAttackCount") -- nil if a version lacks it
+        if ok and type(count) == "number" and count >= AIR_STRIKE_LIMIT then
+            weapon:set_field("_AirAimAttackCount", AIR_STRIKE_LIMIT - 1)
+        end
+    end
+
     local category, index = H.get_action()
     local action = category and H.action_name(category, index)
     if action ~= last_action then
@@ -846,7 +894,9 @@ re.on_application_entry("UpdateMotionFrame", function()
 
     if jump and released and striking then
         H.change_action(ENEMY_STEP)
-        step = { lagged = jump.lagged, started = false }
+        -- released very soon after the hit: R1 was let go as the hit landed, not held on purpose
+        local lagged = jump.lagged and (os.clock() - jump.hit_at) * 60 > config.release_grace
+        step = { lagged = lagged, started = false }
         jump, striking = nil, false
     elseif missed then
         local dir = camera_direction()
@@ -892,7 +942,7 @@ function(args)
         if has_tag(tags, "Shell") or not has_tag(tags, "Enemy") or has_tag(tags, "Animal") then return end
     end
 
-    if enemy_step_allowed() then jump = { lagged = not released } end
+    if enemy_step_allowed() then jump = { lagged = not released, hit_at = os.clock() } end
     insect_send, insect_recalled = true, false
 end)
 
@@ -951,6 +1001,7 @@ re.on_draw_ui(function()
 
     checkbox(t, "trigger_on_everything")
     checkbox(t, "unlimited_jump")
+    checkbox(t, "unlimited_strike")
     checkbox(t, "fall_strike_chain")
     checkbox(t, "disable_scar_reaction")
     checkbox(t, "disable_scar_reaction_lagged")
@@ -964,6 +1015,8 @@ re.on_draw_ui(function()
     imgui.text(t.movement)
     checkbox(t, "enemy_step_direction_fix")
     checkbox(t, "enemy_step_direction_fix_lagged")
+    local changed_grace
+    changed_grace, config.release_grace = imgui.slider_int(t.release_grace .. "###IGKS_release_grace", config.release_grace, 0, RELEASE_GRACE_MAX)
     checkbox(t, "fall_direction_fix")
 
     imgui.tree_pop()

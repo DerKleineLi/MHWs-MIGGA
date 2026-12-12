@@ -78,19 +78,24 @@ local function controller(hunter, layer)
 end
 
 -- class name -> list of {category, index}, rebuilt when the action list object or the weapon
--- changes (switching weapons refills the same list object)
+-- changes (switching weapons refills the same list object), and when a lookup misses (at most
+-- once a second): built right after loading into the game, the list can still be unfilled
 local name_index = {}
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function names(layer)
+local function names(layer, refresh)
     layer = layer or H.LAYER_BASE
     local hunter = H.master_hunter()
     local list = hunter and controller(hunter, layer):get_field("_ActionList")
     if not list then return nil end
     local weapon = hunter:get_WeaponType()
     local index = name_index[layer]
-    if index and index.addr == list:get_address() and index.weapon == weapon then return index end
+    if index and index.addr == list:get_address() and index.weapon == weapon
+        and not (refresh and os.clock() - index.built >= REBUILD_AFTER) then
+        return index
+    end
 
-    index = { addr = list:get_address(), weapon = weapon, by_name = {}, by_id = {} }
+    index = { addr = list:get_address(), weapon = weapon, built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -117,13 +122,16 @@ end
 
 -- class full name of an action, e.g. "app.Wp10Action.cBatonVSlash"
 function H.action_name(category, index, layer)
+    local key = category .. ":" .. index
     local index_table = names(layer)
-    return index_table and index_table.by_id[category .. ":" .. index]
+    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
+    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -190,6 +198,12 @@ do
 --   5. 3 or 4 with its last words dropped              cSelfJumpNoCombo -> SELF_JUMP
 -- Digits count as words (cBatonMoveAttack2 -> BATON_MOVE_ATTACK_TWO).
 -- Classes with no guide entry (idle, damage, ...) or an empty text give nil.
+-- The Ascendance update moved the weapon guides into one data pack per weapon (a prefab in
+-- _DataPackList, loaded on demand) and added the expansion's moves in _ActionGuideName_WpNN_MR
+-- (ids WP10_EXP_...; the EXP_BOOST_ names carry markup: removed, the boost icon becomes a
+-- "（增幅）" / " (Boost)" suffix so a boost move differs from the plain one). The pack is
+-- loaded once: standby, then on a later frame one instance is created, its data kept and the
+-- instance destroyed. Until then the weapon's names are nil.
 
 local message_get, message_get_in = nil, nil
 do
@@ -201,10 +215,11 @@ end
 -- UI language code -> via.Language (zh = Simplified Chinese unless the game shows Traditional)
 local VIA_LANGUAGE = { jp = 0, en = 1, fr = 2, zh = 13 }
 
-local DIGIT_WORDS = { ["1"] = "one", ["2"] = "two", ["3"] = "three", ["4"] = "four", ["5"] = "five" }
+-- digits as words; "Ex" in class names is EXTRA in guide ids (cExNeutralTriAttack ~ EXTRA_NEUTRAL_TRI_ATTACK)
+local WORD_ALIASES = { ["1"] = "one", ["2"] = "two", ["3"] = "three", ["4"] = "four", ["5"] = "five", ex = "extra" }
 local function word(w)
     w = w:lower()
-    return DIGIT_WORDS[w] or w
+    return WORD_ALIASES[w] or w
 end
 
 local guides = {} -- "Wp10" / "Common" -> { exact = {key -> guid}, sorted = {key -> guid}, keys = {...} } or false
@@ -217,17 +232,61 @@ local function sorted_key(words)
     return table.concat(copy)
 end
 
--- the guide of a part, false if the game has none, nil while the game data is not loaded yet
-local function load_guide(part)
-    if guides[part] ~= nil then return guides[part] end
-    local manager = sdk.get_managed_singleton("app.VariousDataManager")
-    local setting = manager and manager:get_field("_Setting")
-    setting = setting and setting:get_field("_ActionGuideSetting")
-    if not setting then return nil end
-    guides[part] = false
-    local ok, data = pcall(setting.get_field, setting, "_ActionGuideName_" .. part)
-    local values = ok and data and data:call("get_Values")
-    if not values or values:get_size() == 0 then return false end
+local function field_of(object, name)
+    local ok, value = pcall(object.get_field, object, name)
+    return ok and value or nil
+end
+
+-- weapon data packs (Ascendance): part -> { prefab } while loading, the pack when loaded, false
+local packs = {}
+local pack_loader = false
+
+local function load_packs()
+    for part, state in pairs(packs) do
+        if type(state) == "table" and state.prefab then
+            local ok, ready = pcall(state.prefab.call, state.prefab, "get_Ready")
+            if ok and ready then
+                packs[part] = false
+                pcall(function()
+                    local object = state.prefab:call("instantiate(via.vec3)", Vector3f.new(0, -10000, 0))
+                    if not object then return end
+                    local holder = object:call("getComponent(System.Type)", sdk.typeof("app.ActionGuideDataPackHolder"))
+                    local pack = holder and holder:call("get_ActionGuideDataPack")
+                    if pack then packs[part] = { pack = pack:add_ref_permanent() } end
+                    object:call("destroy(via.GameObject)", object)
+                end)
+            end
+        end
+    end
+end
+
+-- the name lists of a part: { list, ... }, false if none, nil while loading
+local function name_lists(setting, part)
+    local direct = field_of(setting, "_ActionGuideName_" .. part)
+    if direct then return { direct, field_of(setting, "_ActionGuideName_" .. part .. "_MR") } end
+    local weapon = tonumber(part:match("^Wp(%d+)$") or "")
+    local list = weapon and field_of(setting, "_DataPackList")
+    if not list then return false end
+    local state = packs[part]
+    if state == nil then
+        local ok, prefab = pcall(list.call, list, "getPrefab", weapon)
+        if not (ok and prefab) then packs[part] = false return false end
+        prefab:call("set_Standby", true)
+        packs[part] = { prefab = prefab:add_ref_permanent() }
+        if not pack_loader then
+            pack_loader = true
+            re.on_frame(load_packs)
+        end
+        return nil
+    end
+    if state == false then return false end
+    if not state.pack then return nil end
+    return { field_of(state.pack, "_ActionGuideName_" .. part), field_of(state.pack, "_ActionGuideName_" .. part .. "_MR") }
+end
+
+local function add_names(guide, data)
+    local values = data and data:call("get_Values")
+    if not values or values:get_size() == 0 then return end
 
     local id_names = {}
     local enum_type = values:get_element(0):get_type_definition():get_field("_Action"):get_type()
@@ -238,13 +297,13 @@ local function load_guide(part)
         end
     end
 
-    local guide = { exact = {}, sorted = {}, keys = {} }
     for i = 0, values:get_size() - 1 do
         local entry = values:get_element(i)
         local name = entry and id_names[entry:get_field("_Action")]
+        name = name and name:gsub("^WP%d+_", ""):gsub("^COMMON_", ""):gsub("^EXP_", "")
         if name then
             local words = {}
-            for w in name:gsub("^WP%d+_", ""):gsub("^COMMON_", ""):gmatch("[^_]+") do words[#words + 1] = word(w) end
+            for w in name:gmatch("[^_]+") do words[#words + 1] = word(w) end
             local key = table.concat(words)
             local guid = entry:get_field("_ActionName")
             if guide.exact[key] == nil then
@@ -253,8 +312,33 @@ local function load_guide(part)
             end
             local skey = sorted_key(words)
             if guide.sorted[skey] == nil then guide.sorted[skey] = guid end
+            -- a boost move also answers for its plain name when that has none (猎虫连斩)
+            if words[1] == "boost" and #words > 1 then
+                local plain = table.concat(words, "", 2)
+                if guide.exact[plain] == nil then
+                    guide.exact[plain] = guid
+                    guide.keys[#guide.keys + 1] = plain
+                end
+            end
         end
     end
+end
+
+-- the guide of a part, false if the game has none, nil while the game data is not loaded yet
+local function load_guide(part)
+    if guides[part] ~= nil then return guides[part] end
+    local manager = sdk.get_managed_singleton("app.VariousDataManager")
+    local setting = manager and manager:get_field("_Setting")
+    setting = setting and setting:get_field("_ActionGuideSetting")
+    if not setting then return nil end
+    local lists = name_lists(setting, part)
+    if lists == nil then return nil end
+    guides[part] = false
+    if not lists then return false end
+
+    local guide = { exact = {}, sorted = {}, keys = {} }
+    for i = 1, 2 do add_names(guide, lists[i]) end -- the base list first: its names win
+    if #guide.keys == 0 then return false end
     guides[part] = guide
     return guide
 end
@@ -295,7 +379,17 @@ local function text_of(guid, code)
     else
         ok, text = pcall(message_get.call, message_get, nil, guid)
     end
-    if ok and type(text) == "string" and text ~= "" then return text end
+    if ok and type(text) == "string" then
+        local boost = text:find("<ICON BOOST>", 1, true) ~= nil
+        text = text:gsub("<[^>]*>", "") -- markup such as <COLOR ...> and <ICON BOOST>
+        if text ~= "" then
+            if boost then
+                local shown = code or (H.game_language and H.game_language())
+                text = text .. (shown == "zh" and "（增幅）" or " (Boost)")
+            end
+            return text
+        end
+    end
     return nil
 end
 
@@ -319,7 +413,7 @@ function H.move_name(class_name, code)
             parts[#parts + 1] = "Common"
             for _, part in ipairs(parts) do
                 local guide = load_guide(part)
-                if guide == nil then loaded = false end
+                if guide == nil then loaded = false break end -- wait for it: a later part may match loosely
                 local g = guide and match(guide, key, words)
                 if g and text_of(g) then guid = g break end
             end
@@ -1129,7 +1223,7 @@ local texts = {
         global = "All attacks (global)",
         global_hint = "Applies to every attack of your character.",
         recent = "Recent hits",
-        recent_hint = "Hits are recorded only while this menu is open.",
+        recent_hint = "Hits are recorded only while the REFramework UI is open.",
         clear_list = "Clear list",
         no_hits = "No hits yet: hit something with the menu open.",
         kinsect = "Kinsect",
@@ -1180,6 +1274,8 @@ local texts = {
         set_timing = "Set %d timing",
         frames_fmt = "%d frames",
         frames_unknown = "(length not seen yet)",
+        window_fmt = ", motion frames %d - %d",
+        window_next_fmt = ", motion frames %d - %d (ends in the next motion)",
         timing_tip = "Changes when this collider set is active, in motion frames (60 per second, paused by hitstop). The original length is measured from the last use of the move.",
         timing_delay = "Delay start (frames)",
         timing_shorten = "End early (frames)",
@@ -1206,7 +1302,7 @@ local texts = {
         global = "所有攻击（全局）",
         global_hint = "作用于你角色的所有攻击。",
         recent = "最近命中",
-        recent_hint = "只在打开本菜单时记录命中。",
+        recent_hint = "只在 REFramework UI 开启时记录命中。",
         clear_list = "清空列表",
         no_hits = "还没有命中：打开菜单后打几下。",
         kinsect = "猎虫",
@@ -1258,6 +1354,8 @@ local texts = {
         set_timing = "组 %d 激活时间",
         frames_fmt = "%d 帧",
         frames_unknown = "（还没测到长度）",
+        window_fmt = "，动画第 %d - %d 帧",
+        window_next_fmt = "，动画第 %d - %d 帧（结束于下一个动画）",
         timing_tip = "修改这组碰撞体的激活时间，单位是动作帧（每秒 60 帧，卡肉时暂停）。原始长度取自最近一次使用该招式。",
         timing_delay = "推迟开始（帧）",
         timing_shorten = "提前结束（帧）",
@@ -1789,7 +1887,14 @@ end
 
 -- what a collider does, from its collision layer: "damage" (hits monsters), "parry" (offset /
 -- guard check), "other"
-local LAYER_KIND = { [15] = "damage", [16] = "mikiri", [18] = "parry" }
+-- by name: the Ascendance update renumbered the layers (15/16/18 before, 17/18/20 after)
+local LAYER_KIND = {}
+do
+    local layers = H.enum("app.CollisionFilter.LAYER")
+    LAYER_KIND[layers.ATTACK_PUT or 15] = "damage"
+    LAYER_KIND[layers.ATTACK_GET or 16] = "mikiri"
+    LAYER_KIND[layers.ATTACK_PARRY_GET or 18] = "parry"
+end
 local function collider_kind_of(collidable)
     local ok, layer = pcall(function() return collidable:call("get_FilterInfo"):call("get_Layer") end)
     return ok and LAYER_KIND[layer] or "other"
@@ -1839,8 +1944,13 @@ local activated_sets = {}
 --   extend: the request is repeated for frames after the window ends
 -- timing_by_key: "part_group_set" -> timing config of an enabled preset entry (rebuilt by set_colliders)
 -- measured_frames: "part_group_set" -> original window length last seen
+-- measured_windows: "part_group_set" -> { first, last, crosses } motion frame of that window; crosses:
+--   it ends in another motion than it started (飞天螺旋斩: 265 into 266), last is a frame of that one
+-- A window's frames are added up per update: the motion frame step while the motion stays the same,
+-- the application's frame step across a motion change.
 local timing_by_key = {}
 local measured_frames = {}
+local measured_windows = {}
 local function set_key(part, group, set)
     return tostring(part) .. "_" .. tostring(group) .. "_" .. tostring(set)
 end
@@ -2152,7 +2262,11 @@ end
 
 local function frames_text(key, timing)
     local frames = (timing and timing.frames) or measured_frames[key]
-    return frames and string.format(T().frames_fmt, frames) or T().frames_unknown
+    if not frames then return T().frames_unknown end
+    local text = string.format(T().frames_fmt, frames)
+    local window = measured_windows[key]
+    if window then text = text .. string.format(window[3] and T().window_next_fmt or T().window_fmt, window[1], window[2]) end
+    return text
 end
 
 local function show_colliders(hit_data)
@@ -2703,8 +2817,12 @@ end, nil)
 -----------------------------
 -- attack sets switched on: parry colliders of a hit, window lengths, activation timing
 -----------------------------
-local ACTIVATE_ATTACK = sdk.find_type_definition("app.ColliderSwitcher"):get_method(
-    "activateAttack(System.Boolean, System.UInt32, System.UInt32, System.Nullable`1<System.Boolean>, app.Hit.HIT_ID_GROUP, System.Nullable`1<System.Single>, System.Nullable`1<System.Single>)")
+local ACTIVATE_ATTACK_SIGNATURE = "activateAttack(System.Boolean, System.UInt32, System.UInt32, System.Nullable`1<System.Boolean>, app.Hit.HIT_ID_GROUP, System.Nullable`1<System.Single>, System.Nullable`1<System.Single>"
+local switcher_type = sdk.find_type_definition("app.ColliderSwitcher")
+-- the Ascendance update adds (System.Boolean, System.Int32) at the end
+local ACTIVATE_ATTACK = switcher_type:get_method(ACTIVATE_ATTACK_SIGNATURE .. ")")
+    or switcher_type:get_method(ACTIVATE_ATTACK_SIGNATURE .. ", System.Boolean, System.Int32)")
+local ACTIVATE_ATTACK_EXTRA = ACTIVATE_ATTACK ~= nil and #ACTIVATE_ATTACK:get_param_types() > 7
 local NULLABLE_BOOL = sdk.find_type_definition("System.Nullable`1<System.Boolean>")
 local NULLABLE_FLOAT = sdk.find_type_definition("System.Nullable`1<System.Single>")
 local APPLICATION = sdk.find_type_definition("via.Application")
@@ -2786,18 +2904,31 @@ sdk.hook(ACTIVATE_ATTACK, function(args)
 
     local w = windows[key]
     if not w or w.ended or frame_count - w.last_call > 1 then
-        w = { part = part, group = group, set = set, start_frame = info.motion_frame, start_motion = info.motion_id }
+        w = { part = part, group = group, set = set, start_frame = info.motion_frame, start_motion = info.motion_id,
+            elapsed = 0, prev_frame = info.motion_frame, prev_motion = info.motion_id, counted = frame_count }
         windows[key] = w
+    elseif w.counted ~= frame_count then
+        w.counted = frame_count
+        if info.motion_frame and w.prev_frame and info.motion_id == w.prev_motion and info.motion_frame >= w.prev_frame then
+            w.elapsed = w.elapsed + (info.motion_frame - w.prev_frame)
+        else
+            w.elapsed = w.elapsed + delta_frames()
+        end
+        w.prev_frame, w.prev_motion = info.motion_frame, info.motion_id
     end
     w.switcher = this
     w.last_call = frame_count
     w.last_frame, w.last_motion = info.motion_frame, info.motion_id
     w.args = { (sdk.to_int64(args[3]) & 1) ~= 0, sdk.to_int64(args[6]) & 0xFFFF, sdk.to_int64(args[7]) & 0xFFFFFFFF, sdk.to_int64(args[8]), sdk.to_int64(args[9]) }
+    if ACTIVATE_ATTACK_EXTRA then
+        local extra = sdk.to_int64(args[11]) & 0xFFFFFFFF
+        if extra >= 0x80000000 then extra = extra - 0x100000000 end
+        w.args[6], w.args[7] = (sdk.to_int64(args[10]) & 1) ~= 0, extra
+    end
 
     local timing = timing_by_key[key]
     if not timing then return end
-    local elapsed = frames_since(info, w.start_frame, w.start_motion)
-    if elapsed == nil then return end
+    local elapsed = w.elapsed
     if (timing.delay or 0) > 0 and elapsed < timing.delay then
         return sdk.PreHookResult.SKIP_ORIGINAL
     end
@@ -2819,8 +2950,9 @@ sdk.hook(sdk.find_type_definition("app.ColliderSwitcher"):get_method("lateUpdate
             info = info or hunter_frame_info()
             if not w.ended then
                 w.ended = true
-                if w.start_frame and w.last_frame and w.start_motion == w.last_motion then
-                    measured_frames[key] = math.floor(w.last_frame - w.start_frame + 1.5)
+                measured_frames[key] = math.floor(w.elapsed + 1.5)
+                if w.start_frame and w.last_frame then
+                    measured_windows[key] = { math.floor(w.start_frame + 0.5), math.floor(w.last_frame + 0.5), w.start_motion ~= w.last_motion }
                 end
                 w.after = 0
                 w.after_frame, w.after_motion = w.last_frame, w.last_motion
@@ -2834,7 +2966,11 @@ sdk.hook(sdk.find_type_definition("app.ColliderSwitcher"):get_method("lateUpdate
             if extend > 0 and w.after <= extend and w.args then
                 local a = w.args
                 replaying = true
-                pcall(ACTIVATE_ATTACK.call, ACTIVATE_ATTACK, this, a[1], w.group, w.set, nullable_bool(a[2]), a[3], nullable_float(a[4]), nullable_float(a[5]))
+                if ACTIVATE_ATTACK_EXTRA then
+                    pcall(ACTIVATE_ATTACK.call, ACTIVATE_ATTACK, this, a[1], w.group, w.set, nullable_bool(a[2]), a[3], nullable_float(a[4]), nullable_float(a[5]), a[6], a[7])
+                else
+                    pcall(ACTIVATE_ATTACK.call, ACTIVATE_ATTACK, this, a[1], w.group, w.set, nullable_bool(a[2]), a[3], nullable_float(a[4]), nullable_float(a[5]))
+                end
                 replaying = false
             else
                 windows[key] = nil
@@ -3165,7 +3301,10 @@ end, function(retval)
 end)
 
 -- app.HunterCharacter.doHitMikiri(app.HitInfo, System.Boolean): a monster attack hit a mikiri shell
-sdk.hook(sdk.find_type_definition("app.HunterCharacter"):get_method("doHitMikiri(app.HitInfo, System.Boolean)"), function(args)
+-- (the Ascendance update adds a System.Boolean at the end)
+local hunter_type = sdk.find_type_definition("app.HunterCharacter")
+sdk.hook(hunter_type:get_method("doHitMikiri(app.HitInfo, System.Boolean)")
+    or hunter_type:get_method("doHitMikiri(app.HitInfo, System.Boolean, System.Boolean)"), function(args)
     if not reframework:is_drawing_ui() then return end
     local hit_info = sdk.to_managed_object(args[3])
     local obj = hit_info and hit_info:get_field("<DamageObj>k__BackingField")

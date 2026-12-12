@@ -104,6 +104,7 @@ local callbacks = {}
 local asking = false -- our own question is running: the hooks let it through
 local answering = false -- the fns are running: inside the action table's pass
 local answers = {} -- [index .. pre] = the game's answer during this frame's pass
+local answers_action = nil -- the action the answers belong to
 local hooked = false
 
 local function ask(hunter, index, pre)
@@ -128,7 +129,9 @@ local function ask(hunter, index, pre)
 end
 
 -- Inside the fns the answers are kept for the frame: the table asks all its questions in one
--- pass, after the cancel track has set this frame's flags.
+-- pass, after the cancel track has set this frame's flags. An action change inside the frame
+-- (the old action's pass, then the new action's first pass) drops them: the old action's open
+-- flags would otherwise answer for the new one.
 function H.cancel_open(index, pre)
     local hunter = H.master_hunter()
     if not hunter then return false end
@@ -175,6 +178,12 @@ local function hook(signature, pre)
         storage.cancel = nil
         local question = sdk.to_valuetype(call.question, CANCEL_INDEX_TYPE)
         local layer = question:get_field("_ActionLayer")
+        local current = call.hunter:get_BaseActionController():get_CurrentActionID()
+        local action_key = current:get_field("_Category") * 65536 + current:get_field("_Index")
+        if action_key ~= answers_action then
+            answers = {}
+            answers_action = action_key
+        end
         local q = {
             index = question:get_field("_CancelIndex"),
             pre = pre,

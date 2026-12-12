@@ -114,21 +114,26 @@ end
 
 -- Command numbers by checker: H.find_commands("1Trigger", 6) -> { 18, 112 } (every command that
 -- triggers on button 6, the item button). checker: the part after "app.cPlayerCommandChecker_".
--- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list.
-local found = { addr = nil, results = {} }
+-- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list (its
+-- object and size); an empty result is not cached: read right after loading into the game, the
+-- list can lack commands it has later (a cached empty result left the item button unseen).
+local found = { addr = nil, size = nil, results = {} }
 
 function H.find_commands(checker, button)
     local controller = master_command_controller()
     local holder = controller and controller:get_field("_CommandHolder")
     local list = holder and holder:get_field("_CommandList")
     if not list then return {} end
-    if found.addr ~= list:get_address() then found = { addr = list:get_address(), results = {} } end
+    local size = list:get_size()
+    if found.addr ~= list:get_address() or found.size ~= size then
+        found = { addr = list:get_address(), size = size, results = {} }
+    end
     local key = checker .. ":" .. tostring(button)
     if found.results[key] then return found.results[key] end
 
     local type_name = "app.cPlayerCommandChecker_" .. checker
     local commands = {}
-    for i = 0, list:get_size() - 1 do
+    for i = 0, size - 1 do
         local input = list:get_element(i)
         local c = input and input:get_field("_CommandChecker")
         if c and c:get_type_definition():get_full_name() == type_name then
@@ -136,7 +141,7 @@ function H.find_commands(checker, button)
             if button == nil or (ok and index == button) then commands[#commands + 1] = i end
         end
     end
-    found.results[key] = commands
+    if #commands > 0 then found.results[key] = commands end
     return commands
 end
 
@@ -206,16 +211,22 @@ end
 local INSECT_ACTION_ID_TYPE = sdk.find_type_definition("ace.ACTION_ID")
 
 -- class name -> {category, index} (the first one when a class is used twice, e.g. cBack: ordered
--- recall first, auto recall second), rebuilt when the kinsect's action list object changes
-local insect_index = { addr = nil, by_name = {}, by_id = {} }
+-- recall first, auto recall second), rebuilt when the kinsect's action list object changes, and
+-- when a lookup misses (at most once a second): built right after loading into the game, the
+-- list can still be unfilled (that left every kinsect action "not found" until a script reset)
+local insect_index = { addr = nil, built = 0, by_name = {}, by_id = {} }
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function insect_names(insect)
+local function insect_names(insect, refresh)
     local controller = insect and insect:call("get_ActionController")
     local list = controller and controller:get_field("_ActionList")
     if not list then return nil end
-    if insect_index.addr == list:get_address() then return insect_index end
+    if insect_index.addr == list:get_address()
+        and not (refresh and os.clock() - insect_index.built >= REBUILD_AFTER) then
+        return insect_index
+    end
 
-    local index = { addr = list:get_address(), by_name = {}, by_id = {} }
+    local index = { addr = list:get_address(), built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -233,8 +244,10 @@ end
 
 -- class full name of a kinsect action id, e.g. "app.Wp10InsectAction.cIdle"
 function H.insect_action_name(category, index)
+    local key = category .. ":" .. index
     local names = insect_names(H.master_insect())
-    return names and names.by_id[category .. ":" .. index]
+    if names and not names.by_id[key] and category >= 0 then names = insect_names(H.master_insect(), true) end
+    return names and names.by_id[key]
 end
 
 -- class full name of the kinsect's current action
@@ -249,6 +262,7 @@ end
 -- class full name -> category, index (nil if the kinsect has no such action)
 function H.find_insect_action(name)
     local index = insect_names(H.master_insect())
+    if index and not index.by_name[name] then index = insect_names(H.master_insect(), true) end
     local id = index and index.by_name[name]
     if not id then return nil end
     return id[1], id[2]

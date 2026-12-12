@@ -57,19 +57,24 @@ local function controller(hunter, layer)
 end
 
 -- class name -> list of {category, index}, rebuilt when the action list object or the weapon
--- changes (switching weapons refills the same list object)
+-- changes (switching weapons refills the same list object), and when a lookup misses (at most
+-- once a second): built right after loading into the game, the list can still be unfilled
 local name_index = {}
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function names(layer)
+local function names(layer, refresh)
     layer = layer or H.LAYER_BASE
     local hunter = H.master_hunter()
     local list = hunter and controller(hunter, layer):get_field("_ActionList")
     if not list then return nil end
     local weapon = hunter:get_WeaponType()
     local index = name_index[layer]
-    if index and index.addr == list:get_address() and index.weapon == weapon then return index end
+    if index and index.addr == list:get_address() and index.weapon == weapon
+        and not (refresh and os.clock() - index.built >= REBUILD_AFTER) then
+        return index
+    end
 
-    index = { addr = list:get_address(), weapon = weapon, by_name = {}, by_id = {} }
+    index = { addr = list:get_address(), weapon = weapon, built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -96,13 +101,16 @@ end
 
 -- class full name of an action, e.g. "app.Wp10Action.cBatonVSlash"
 function H.action_name(category, index, layer)
+    local key = category .. ":" .. index
     local index_table = names(layer)
-    return index_table and index_table.by_id[category .. ":" .. index]
+    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
+    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -354,21 +362,26 @@ end
 
 -- Command numbers by checker: H.find_commands("1Trigger", 6) -> { 18, 112 } (every command that
 -- triggers on button 6, the item button). checker: the part after "app.cPlayerCommandChecker_".
--- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list.
-local found = { addr = nil, results = {} }
+-- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list (its
+-- object and size); an empty result is not cached: read right after loading into the game, the
+-- list can lack commands it has later (a cached empty result left the item button unseen).
+local found = { addr = nil, size = nil, results = {} }
 
 function H.find_commands(checker, button)
     local controller = master_command_controller()
     local holder = controller and controller:get_field("_CommandHolder")
     local list = holder and holder:get_field("_CommandList")
     if not list then return {} end
-    if found.addr ~= list:get_address() then found = { addr = list:get_address(), results = {} } end
+    local size = list:get_size()
+    if found.addr ~= list:get_address() or found.size ~= size then
+        found = { addr = list:get_address(), size = size, results = {} }
+    end
     local key = checker .. ":" .. tostring(button)
     if found.results[key] then return found.results[key] end
 
     local type_name = "app.cPlayerCommandChecker_" .. checker
     local commands = {}
-    for i = 0, list:get_size() - 1 do
+    for i = 0, size - 1 do
         local input = list:get_element(i)
         local c = input and input:get_field("_CommandChecker")
         if c and c:get_type_definition():get_full_name() == type_name then
@@ -376,7 +389,7 @@ function H.find_commands(checker, button)
             if button == nil or (ok and index == button) then commands[#commands + 1] = i end
         end
     end
-    found.results[key] = commands
+    if #commands > 0 then found.results[key] = commands end
     return commands
 end
 

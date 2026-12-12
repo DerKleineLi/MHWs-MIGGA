@@ -35,7 +35,7 @@ Line endings of the mod file are kept.
 | `insect` | core | `H.master_insect()`, `H.insect_action()`, `H.insect_action_name(c, i)`, `H.find_insect_action(class)`, `H.change_insect_action(class)` |
 | `lang` | core | `H.game_language()`, `H.ui_language(setting, texts)` |
 | `cancel` | core | `H.on_cancel(fn)`, `H.cancel_open(flag, pre)`, `H.cancel_flags(track_type)` |
-| `movename` | | `H.move_name(class, code)`: official move name of an action class (action guide texts) in a UI language code (nil: the game's), nil if none |
+| `movename` | | `H.move_name(class, code)`: official move name of an action class (action guide texts) in a UI language code (nil: the game's), nil if none. Ascendance: the weapon's guide is a data pack loaded on the first call, names are nil until then (a frame or two) |
 
 An action `a` is a class full name (`"app.Wp10Action.cBatonVSlash"`) or `{category, index}`.
 Everything works on the master hunter (the local player).

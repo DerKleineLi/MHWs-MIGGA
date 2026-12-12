@@ -69,21 +69,26 @@ end
 
 -- Command numbers by checker: H.find_commands("1Trigger", 6) -> { 18, 112 } (every command that
 -- triggers on button 6, the item button). checker: the part after "app.cPlayerCommandChecker_".
--- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list.
-local found = { addr = nil, results = {} }
+-- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list (its
+-- object and size); an empty result is not cached: read right after loading into the game, the
+-- list can lack commands it has later (a cached empty result left the item button unseen).
+local found = { addr = nil, size = nil, results = {} }
 
 function H.find_commands(checker, button)
     local controller = master_command_controller()
     local holder = controller and controller:get_field("_CommandHolder")
     local list = holder and holder:get_field("_CommandList")
     if not list then return {} end
-    if found.addr ~= list:get_address() then found = { addr = list:get_address(), results = {} } end
+    local size = list:get_size()
+    if found.addr ~= list:get_address() or found.size ~= size then
+        found = { addr = list:get_address(), size = size, results = {} }
+    end
     local key = checker .. ":" .. tostring(button)
     if found.results[key] then return found.results[key] end
 
     local type_name = "app.cPlayerCommandChecker_" .. checker
     local commands = {}
-    for i = 0, list:get_size() - 1 do
+    for i = 0, size - 1 do
         local input = list:get_element(i)
         local c = input and input:get_field("_CommandChecker")
         if c and c:get_type_definition():get_full_name() == type_name then
@@ -91,7 +96,7 @@ function H.find_commands(checker, button)
             if button == nil or (ok and index == button) then commands[#commands + 1] = i end
         end
     end
-    found.results[key] = commands
+    if #commands > 0 then found.results[key] = commands end
     return commands
 end
 

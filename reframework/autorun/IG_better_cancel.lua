@@ -11,10 +11,21 @@ How it works:
   air marking, in place of the air dodge table and of the on-wall table, and the ground move
   table from the focus strike and charge tables. The tables are the game's generated methods
   (app.Wp10_Export.table_<guid>), listed below; a game update can rename them.
-- An air focus strike that misses stays in its action while falling, and its fall motion opens no
-  flag until shortly before landing: once the strike motion ends the air flags count as open, and
-  a dodge press requests the air dodge (the strike's pass never checks the jump action's air dodge
-  branch, which is registered "by case").
+- An air focus strike that misses stays in its action: in the game's back jump its own flags
+  decide; in another fall (IG Kinsect Slash's) the air flags count as open shortly after the strike
+  motion ends. Once they are open a dodge press requests the air dodge (the strike's pass never
+  checks the jump action's air dodge branch, which is registered "by case").
+- Air focus strikes: the glaive counts them in the air (_AirAimAttackCount, raised by the strike
+  action itself, reset on landing) and the table offers no more after 3; "Unlimited air focus
+  strikes" holds the count below that each frame (strikes after the third count as the third).
+  Enemy steps work the same way (_EmStepCount, 3): "Unlimited enemy steps".
+- Faster dodge cancel: in a roll (and the move it turns into while the stick is held) the next
+  roll opens once "Frames before the next roll" have passed since the roll started (the game
+  opens it only near the end of the roll); elsewhere the roll opens with the
+  game's flag or any ground attack flag ("Dodge cancel at any time": always). Weapon drawn the
+  roll asks the glaive's cancel track (Wp10Cancel Dodge), and its pre-input follows the ground
+  attacks' (from about frame 11); sheathed the roll is the common one and asks the common track
+  (HunterCommonCancel Dodge), and a press anywhere in the roll waits for the delay.
 - Skips (kinsect catch, stand up, landing) replace an action request by another.
 - Everything acts on the local player only. Time is counted in game frames (1 = 1/60 s).
 --]]
@@ -129,6 +140,7 @@ local callbacks = {}
 local asking = false -- our own question is running: the hooks let it through
 local answering = false -- the fns are running: inside the action table's pass
 local answers = {} -- [index .. pre] = the game's answer during this frame's pass
+local answers_action = nil -- the action the answers belong to
 local hooked = false
 
 local function ask(hunter, index, pre)
@@ -153,7 +165,9 @@ local function ask(hunter, index, pre)
 end
 
 -- Inside the fns the answers are kept for the frame: the table asks all its questions in one
--- pass, after the cancel track has set this frame's flags.
+-- pass, after the cancel track has set this frame's flags. An action change inside the frame
+-- (the old action's pass, then the new action's first pass) drops them: the old action's open
+-- flags would otherwise answer for the new one.
 function H.cancel_open(index, pre)
     local hunter = H.master_hunter()
     if not hunter then return false end
@@ -200,6 +214,12 @@ local function hook(signature, pre)
         storage.cancel = nil
         local question = sdk.to_valuetype(call.question, CANCEL_INDEX_TYPE)
         local layer = question:get_field("_ActionLayer")
+        local current = call.hunter:get_BaseActionController():get_CurrentActionID()
+        local action_key = current:get_field("_Category") * 65536 + current:get_field("_Index")
+        if action_key ~= answers_action then
+            answers = {}
+            answers_action = action_key
+        end
         local q = {
             index = question:get_field("_CancelIndex"),
             pre = pre,
@@ -250,19 +270,24 @@ local function controller(hunter, layer)
 end
 
 -- class name -> list of {category, index}, rebuilt when the action list object or the weapon
--- changes (switching weapons refills the same list object)
+-- changes (switching weapons refills the same list object), and when a lookup misses (at most
+-- once a second): built right after loading into the game, the list can still be unfilled
 local name_index = {}
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function names(layer)
+local function names(layer, refresh)
     layer = layer or H.LAYER_BASE
     local hunter = H.master_hunter()
     local list = hunter and controller(hunter, layer):get_field("_ActionList")
     if not list then return nil end
     local weapon = hunter:get_WeaponType()
     local index = name_index[layer]
-    if index and index.addr == list:get_address() and index.weapon == weapon then return index end
+    if index and index.addr == list:get_address() and index.weapon == weapon
+        and not (refresh and os.clock() - index.built >= REBUILD_AFTER) then
+        return index
+    end
 
-    index = { addr = list:get_address(), weapon = weapon, by_name = {}, by_id = {} }
+    index = { addr = list:get_address(), weapon = weapon, built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -289,13 +314,16 @@ end
 
 -- class full name of an action, e.g. "app.Wp10Action.cBatonVSlash"
 function H.action_name(category, index, layer)
+    local key = category .. ":" .. index
     local index_table = names(layer)
-    return index_table and index_table.by_id[category .. ":" .. index]
+    if index_table and not index_table.by_id[key] and category >= 0 then index_table = names(layer, true) end
+    return index_table and index_table.by_id[key]
 end
 
 -- class full name -> category, index (nth: which one if the class is used twice, default 1)
 function H.find_action(name, layer, nth)
     local index_table = names(layer)
+    if index_table and not index_table.by_name[name] then index_table = names(layer, true) end
     local ids = index_table and index_table.by_name[name]
     local id = ids and ids[nth or 1]
     if not id then return nil end
@@ -419,21 +447,26 @@ end
 
 -- Command numbers by checker: H.find_commands("1Trigger", 6) -> { 18, 112 } (every command that
 -- triggers on button 6, the item button). checker: the part after "app.cPlayerCommandChecker_".
--- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list.
-local found = { addr = nil, results = {} }
+-- button: matched against the checker's _ButtonIndex (nil = any). Cached per command list (its
+-- object and size); an empty result is not cached: read right after loading into the game, the
+-- list can lack commands it has later (a cached empty result left the item button unseen).
+local found = { addr = nil, size = nil, results = {} }
 
 function H.find_commands(checker, button)
     local controller = master_command_controller()
     local holder = controller and controller:get_field("_CommandHolder")
     local list = holder and holder:get_field("_CommandList")
     if not list then return {} end
-    if found.addr ~= list:get_address() then found = { addr = list:get_address(), results = {} } end
+    local size = list:get_size()
+    if found.addr ~= list:get_address() or found.size ~= size then
+        found = { addr = list:get_address(), size = size, results = {} }
+    end
     local key = checker .. ":" .. tostring(button)
     if found.results[key] then return found.results[key] end
 
     local type_name = "app.cPlayerCommandChecker_" .. checker
     local commands = {}
-    for i = 0, list:get_size() - 1 do
+    for i = 0, size - 1 do
         local input = list:get_element(i)
         local c = input and input:get_field("_CommandChecker")
         if c and c:get_type_definition():get_full_name() == type_name then
@@ -441,7 +474,7 @@ function H.find_commands(checker, button)
             if button == nil or (ok and index == button) then commands[#commands + 1] = i end
         end
     end
-    found.results[key] = commands
+    if #commands > 0 then found.results[key] = commands end
     return commands
 end
 
@@ -548,10 +581,12 @@ local OPTION_KEYS = {
     "ground_attacks",
     "air",
     "air_imba",
-    "easier_stabbing_on_wall",
     "infinite_air_dodge",
+    "unlimited_enemy_step",
     "air_motion_after_air_focus_strike",
+    "unlimited_air_focus_strike",
     "air_motion_after_air_marking",
+    "easier_stabbing_on_wall",
     "air_motion_on_wall",
     "always_recall_kinsect",
     "charge_on_red",
@@ -584,9 +619,12 @@ local texts = {
         air_imba = "Cancel air actions at any time",
         easier_stabbing_on_wall = "Stab into walls more easily",
         infinite_air_dodge = "Unlimited air dodges",
-        air_motion_after_air_focus_strike = "Air actions after an air focus strike",
+        air_motion_after_air_focus_strike = "Air actions after an air focus strike (another focus strike too)",
+        unlimited_air_focus_strike = "Unlimited air focus strikes (no 3-strike limit)",
+        unlimited_enemy_step = "Unlimited enemy steps (no 3-step limit)",
         air_motion_after_air_marking = "Air actions after air marking",
         air_motion_on_wall = "Air actions instead of wall actions on walls",
+        wall = "Walls",
         kinsect = "Kinsect",
         always_recall_kinsect = "Recall the kinsect even when it is on the arm",
         charge = "Charge",
@@ -614,9 +652,12 @@ local texts = {
         air_imba = "任意取消空中动作",
         easier_stabbing_on_wall = "更容易上墙",
         infinite_air_dodge = "无限空回",
-        air_motion_after_air_focus_strike = "空中弱点攻击后可衔接空中动作",
+        air_motion_after_air_focus_strike = "空中弱点攻击后可衔接空中动作（可衔接弱点攻击）",
+        unlimited_air_focus_strike = "无限空中弱点攻击（无视 3 次限制）",
+        unlimited_enemy_step = "无限舞踏（无视 3 次限制）",
         air_motion_after_air_marking = "空中印打／印弹后可衔接空中动作",
         air_motion_on_wall = "挂在墙上时使用空中动作而非墙面动作",
+        wall = "墙面",
         kinsect = "猎虫",
         always_recall_kinsect = "已收虫的状态下也可收虫",
         charge = "蓄力",
@@ -642,6 +683,8 @@ local config = {
     easier_stabbing_on_wall = false,
     infinite_air_dodge = false,
     air_motion_after_air_focus_strike = true,
+    unlimited_air_focus_strike = false,
+    unlimited_enemy_step = false,
     air_motion_after_air_marking = true,
     air_motion_on_wall = false,
     always_recall_kinsect = true,
@@ -674,6 +717,7 @@ end)
 -- --- Game data ---
 
 local F = H.cancel_flags("app.motion_track.Wp10Cancel")
+local COMMON_DODGE = H.cancel_flags("app.motion_track.HunterCommonCancel").Dodge
 if F.Dodge == nil or F.JUMP == nil then log.error("[IG Better Cancel] cancel flags not found, cancel options are off") end
 -- flags of the ground attacks and of the air actions
 local GROUND = { F.ATTACK_00_COMBO, F.ATTACK_01_COMBO, F.BATON_MARKING, F.AIM_ATTACK, F.INSECT_ORDER }
@@ -685,7 +729,16 @@ local A = "app.Wp10Action."
 local DODGES = {
     [A .. "cDodge"] = true, [A .. "cDodgeFront"] = true, [A .. "cDodgeBack"] = true,
     [A .. "cDodgeLeft"] = true, [A .. "cDodgeRight"] = true,
+    ["app.PlayerCommonAction.cDodge"] = true, -- sheathed
 }
+-- a roll and the moves it turns into when the stick is held: the next roll counts from the roll's
+-- start through them (pressing on, the roll turns into these around its 30th frame)
+local C = "app.PlayerCommonAction."
+local IN_ROLL = {
+    [A .. "cDodgeToMove"] = true, [A .. "cDodgeTurn180ToMove"] = true,
+}
+for name in pairs(DODGES) do IN_ROLL[name] = true end
+local SHEATHED_ROLL = { [C .. "cDodge"] = true, [C .. "cDodgeToRun"] = true, [C .. "cDodgeToDash"] = true }
 local FOCUS_STRIKES = { [A .. "cAimAttack"] = true, [A .. "cAimAttackAir"] = true, [A .. "cAimAttackHitAir"] = true }
 local AIR_MARKING = A .. "cBatonMarkingAir"
 local AIR_SHOT_MARKING = A .. "cGunShotAir"
@@ -704,12 +757,15 @@ local INSECT_CATCH = "app.Wp10SubAction.cInsectCatchGesture"
 local AIR_MARKING_FRAMES = 42
 local AIR_SHOT_MARKING_FRAMES = 5
 local AIR_MARKING_PRE_FRAMES = 30 -- the pre-input part opens this much earlier
--- air focus strike: the strike flies in motion 466. When it ends without a hit the action stays
--- (467: the game's miss fall, or the fall IG Kinsect Slash plays), and 467 opens no flag until
--- about frame 66 of its ~90. This long after 466 ends the air flags count as open (pre-input
--- right away), and a dodge press requests the air dodge: the jump action offers it through a
--- branch registered "by case", which the strike's pass never checks.
+-- air focus strike: the strike flies in motion 466. When it ends without a hit the action stays:
+-- - 467, the game's back jump: its own flags decide (open from about frame 66 of its ~90), as
+--   with the original mod (the jump table runs during the strike);
+-- - any other motion (the fall IG Kinsect Slash plays): this long after 466 ends the air flags
+--   count as open (pre-input right away).
+-- In both a dodge press requests the air dodge once the air flags are open: the jump action
+-- offers it through a branch registered "by case", which the strike's pass never checks.
 local AIR_STRIKE_MOTION = 466
+local AIR_STRIKE_BACK_JUMP = 467
 local AIR_STRIKE_MISS_FRAMES = 10
 local AIR_FOCUS_STRIKE = A .. "cAimAttackAir"
 local AIR_DODGE_ACTION = A .. "cAirDodge"
@@ -751,6 +807,7 @@ local in_air = false
 local strike_flying = false -- motion 466 seen in the current air focus strike
 local strike_missed = false -- the strike ended without a hit, still in the air
 local strike_miss_open = false -- ... and long enough ago: the air flags count as open
+local strike_back_jump = false -- the miss plays the game's back jump: its own flags decide
 local force_cancel = false -- every cancel part open (Air Imba, air marking)
 local force_pre = false -- every pre-input part open (air marking)
 local in_charge = false -- the charge table ran in the last pass (holding a charge)
@@ -759,6 +816,21 @@ local ground_both_start = 0.0
 
 local function frames_in_action() return game_frames - action_start end
 
+-- a roll starting, also one roll into the same roll class (sheathed rolls are all
+-- PlayerCommonAction.cDodge, which the per-frame name check and the glaive's tables never see)
+for name in pairs(DODGES) do
+    local td = sdk.find_type_definition(name)
+    local method = td and td:get_method("doEnter()")
+    if method and method:get_declaring_type():get_full_name() == name then
+        sdk.hook(method, function(args)
+            if not active or not hunter then return end
+            local this = sdk.to_managed_object(args[2])
+            local chara = this and this:get_Chara()
+            if chara and chara:get_address() == hunter:get_address() then dodge_start = game_frames end
+        end)
+    end
+end
+
 local function any_open(flags, pre)
     for _, flag in ipairs(flags) do
         if flag and H.cancel_open(flag, pre) then return true end
@@ -766,12 +838,24 @@ local function any_open(flags, pre)
     return false
 end
 
+-- the next roll in a roll: open once the delay has passed (the game opens it only near the end
+-- of the roll). The pre-input part also opens with the game's own pre-input window: an early
+-- press waits for the delay.
+local function dodge_rule(pre, game_pre)
+    local ready = game_frames - dodge_start >= config.dodge_delay
+    if pre then return ready or game_pre end
+    return ready
+end
+
 -- the mod's answer for a flag, nil = the game's
 local function flag_rule(flag, pre)
     local answer = nil
     if flag == F.Dodge and config.dodge then
-        answer = (config.dodge_imba or H.cancel_open(flag, pre) or any_open(GROUND, pre))
-            and game_frames - dodge_start >= config.dodge_delay
+        if IN_ROLL[action] then
+            answer = dodge_rule(pre, H.cancel_open(flag, true) or any_open(GROUND, true))
+        else
+            answer = config.dodge_imba or H.cancel_open(flag, pre) or any_open(GROUND, pre)
+        end
     elseif flag == F.JUMP and config.jump then
         answer = H.cancel_open(flag, pre) or any_open(GROUND, pre)
     elseif config.ground_attacks and GROUND_SET[flag] then
@@ -818,8 +902,16 @@ local function move_rule()
 end
 
 H.on_cancel(function(q)
-    -- the flags are Wp10Cancel numbers: leave common-track questions (sheathed, items) alone
-    if not active or not q.weapon then return nil end
+    if not active then return nil end
+    -- the flags are Wp10Cancel numbers: leave common-track questions (sheathed, items) alone,
+    -- except the sheathed roll's next roll
+    if not q.weapon then
+        if config.dodge and COMMON_DODGE and q.index == COMMON_DODGE and SHEATHED_ROLL[action] then
+            -- no attack pre-input to follow when sheathed: a press anywhere in the roll waits
+            return dodge_rule(q.pre, true)
+        end
+        return nil
+    end
     if q.pre and force_pre then return true end
     if not q.pre and force_cancel then return true end
     if q.index == F.Move and config.move and not q.pre then return move_rule() end
@@ -857,10 +949,14 @@ local function update_force()
     end
     -- a miss: 466 was seen in this strike and has ended (the layer may show the jump motion for
     -- the strike's first update)
-    strike_missed, strike_miss_open = false, false
+    strike_missed, strike_miss_open, strike_back_jump = false, false, false
     if action == AIR_FOCUS_STRIKE and config.air_motion_after_air_focus_strike then
-        if base_motion_id() == AIR_STRIKE_MOTION then
+        local motion = base_motion_id()
+        if motion == AIR_STRIKE_MOTION then
             strike_flying, strike_miss_start = true, nil
+        elseif strike_flying and in_air and motion == AIR_STRIKE_BACK_JUMP then
+            strike_back_jump = true
+            strike_miss_open = any_open(AIR, false)
         elseif strike_flying and in_air then
             strike_miss_start = strike_miss_start or game_frames
             strike_missed = true
@@ -879,6 +975,16 @@ local function fix_held_charge()
     if not weapon or weapon:get_field("IsOnceReleaseCharge") or not weapon:get_IsRed() then return end
     local hold = H.find_commands("1Keep", 1)[1] -- the charge button held
     if hold and H.command("keep", hold) then weapon:set_field("IsOnceReleaseCharge", true) end
+end
+
+-- Unlimited air focus strikes / enemy steps: the actions raise the glaive's counts themselves
+-- (addAirAimAttackCount is not called), so a count is set back below its limit
+local AIR_FOCUS_STRIKE_LIMIT = 3
+local ENEMY_STEP_LIMIT = 3
+local function hold_count(field, limit)
+    local weapon = hunter:get_WeaponHandling()
+    local ok, count = pcall(weapon and weapon.get_field, weapon, field) -- nil if a version lacks it
+    if ok and type(count) == "number" and count >= limit then weapon:set_field(field, limit - 1) end
 end
 
 re.on_application_entry("UpdateMotionFrame", function()
@@ -902,6 +1008,8 @@ re.on_application_entry("UpdateMotionFrame", function()
     in_air = wall_off or (hunter:get_StandState() == 1 and not hunter:get_Landed())
     update_force()
     if config.charge_on_red then fix_held_charge() end
+    if config.unlimited_air_focus_strike then hold_count("_AirAimAttackCount", AIR_FOCUS_STRIKE_LIMIT) end
+    if config.unlimited_enemy_step then hold_count("_EmStepCount", ENEMY_STEP_LIMIT) end
 
     if config.move then
         local both = ground_both()
@@ -914,18 +1022,19 @@ end)
 -- before the flags count as open waits for them, like a pre-input.
 local dodge_pending = false
 H.on_commands(function()
-    if not (active and strike_missed) then
+    if not (active and (strike_missed or strike_back_jump)) then
         dodge_pending = false
         return
     end
-    if not dodge_pending then
+    -- in the back jump a press counts from the game's own pre-input window
+    if not dodge_pending and (strike_missed or any_open(AIR, true)) then
         for _, cmd in ipairs(H.find_commands("1Trigger", DODGE_BUTTON)) do
             if H.command("normal", cmd) then dodge_pending = true break end
         end
     end
     if dodge_pending and strike_miss_open then
         dodge_pending = false
-        strike_missed, strike_miss_open = false, false
+        strike_missed, strike_miss_open, strike_back_jump = false, false, false
         H.change_action(AIR_DODGE_ACTION)
     end
 end)
@@ -943,25 +1052,39 @@ end
 -- the root pass of the local player: which tables ran, and whether to run the jump table
 local pass = nil
 
-local function wants_jump_table()
+local function wants_jump_table(current)
     if not in_air then return false end
     if config.air_imba then return true end
-    if config.air_motion_after_air_marking and (action == AIR_MARKING or action == AIR_SHOT_MARKING) then return true end
-    return config.air_motion_after_air_focus_strike and FOCUS_STRIKES[action] == true
+    if config.air_motion_after_air_marking and (current == AIR_MARKING or current == AIR_SHOT_MARKING) then return true end
+    return config.air_motion_after_air_focus_strike and FOCUS_STRIKES[current] == true
 end
 
+local PREPARE_ACTION = H.enum("app.HunterDef.BTABLE_EXECUTE_MODE").PREPARE_ACTION or 2 -- first pass of an action
 local root_method = table_method("root")
 if root_method then
     sdk.hook(root_method, function(args)
         if not is_local_work(args[3]) then return end
+        -- the action as it is now: the first pass of a new action (the scan that binds commands
+        -- to cancel flags) runs before the per-frame update sees the change. Without the jump
+        -- table in that pass the air attack commands stay unbound and a press is dropped.
+        local category, index = H.get_action()
+        local current = category and H.action_name(category, index)
+        -- an action starting, also the same one again (air marking into air marking): the class
+        -- name does not change, so the per-frame update would keep the old start time
+        local work = sdk.to_managed_object(args[3])
+        if work:call("get_ExecuteMode") == PREPARE_ACTION then
+            action_start = game_frames
+            if DODGES[current] then dodge_start = game_frames end
+            if current == action then update_force() end -- this frame's update used the old start
+        end
         pass = {
             this = sdk.to_managed_object(args[2]),
             command = sdk.to_managed_object(args[3]),
             operator = sdk.to_managed_object(args[4]),
-            run_jump = wants_jump_table(),
+            run_jump = wants_jump_table(current),
             -- in a fall the game's own jump table is skipped (kept from the original mod: it makes
             -- R2 available while falling)
-            jump_ran = action == FALL,
+            jump_ran = current == FALL,
         }
     end, function(retval)
         local p = pass
@@ -1157,17 +1280,21 @@ re.on_draw_ui(function()
     local _
     _, config.air = imgui.checkbox(t.air_actions .. "###IGBC_air", config.air)
     checkbox(t, "air_imba")
-    checkbox(t, "easier_stabbing_on_wall")
     checkbox(t, "infinite_air_dodge")
+    checkbox(t, "unlimited_enemy_step")
     checkbox(t, "air_motion_after_air_focus_strike")
+    checkbox(t, "unlimited_air_focus_strike")
     checkbox(t, "air_motion_after_air_marking")
-    checkbox(t, "air_motion_on_wall")
 
     imgui.text(t.charge)
     checkbox(t, "charge_on_red")
 
     imgui.text(t.kinsect)
     checkbox(t, "always_recall_kinsect")
+
+    imgui.text(t.wall)
+    checkbox(t, "easier_stabbing_on_wall")
+    checkbox(t, "air_motion_on_wall")
 
     if imgui.tree_node(t.fixed .. "###IGBC_fixed") then
         checkbox(t, "skip_kinsect_catch")

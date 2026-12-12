@@ -11,16 +11,22 @@ end
 local INSECT_ACTION_ID_TYPE = sdk.find_type_definition("ace.ACTION_ID")
 
 -- class name -> {category, index} (the first one when a class is used twice, e.g. cBack: ordered
--- recall first, auto recall second), rebuilt when the kinsect's action list object changes
-local insect_index = { addr = nil, by_name = {}, by_id = {} }
+-- recall first, auto recall second), rebuilt when the kinsect's action list object changes, and
+-- when a lookup misses (at most once a second): built right after loading into the game, the
+-- list can still be unfilled (that left every kinsect action "not found" until a script reset)
+local insect_index = { addr = nil, built = 0, by_name = {}, by_id = {} }
+local REBUILD_AFTER = 1.0 -- seconds between rebuilds after a miss
 
-local function insect_names(insect)
+local function insect_names(insect, refresh)
     local controller = insect and insect:call("get_ActionController")
     local list = controller and controller:get_field("_ActionList")
     if not list then return nil end
-    if insect_index.addr == list:get_address() then return insect_index end
+    if insect_index.addr == list:get_address()
+        and not (refresh and os.clock() - insect_index.built >= REBUILD_AFTER) then
+        return insect_index
+    end
 
-    local index = { addr = list:get_address(), by_name = {}, by_id = {} }
+    local index = { addr = list:get_address(), built = os.clock(), by_name = {}, by_id = {} }
     for category = 0, list:call("get_Count") - 1 do
         local actions = list:call("get_Item", category)
         for i = 0, (actions and actions:get_size() or 0) - 1 do
@@ -38,8 +44,10 @@ end
 
 -- class full name of a kinsect action id, e.g. "app.Wp10InsectAction.cIdle"
 function H.insect_action_name(category, index)
+    local key = category .. ":" .. index
     local names = insect_names(H.master_insect())
-    return names and names.by_id[category .. ":" .. index]
+    if names and not names.by_id[key] and category >= 0 then names = insect_names(H.master_insect(), true) end
+    return names and names.by_id[key]
 end
 
 -- class full name of the kinsect's current action
@@ -54,6 +62,7 @@ end
 -- class full name -> category, index (nil if the kinsect has no such action)
 function H.find_insect_action(name)
     local index = insect_names(H.master_insect())
+    if index and not index.by_name[name] then index = insect_names(H.master_insect(), true) end
     local id = index and index.by_name[name]
     if not id then return nil end
     return id[1], id[2]
