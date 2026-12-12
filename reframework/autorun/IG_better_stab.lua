@@ -589,9 +589,13 @@ do
     local saved = json.load_file(CONFIG_FILENAME)
     if type(saved) == "table" then
         for _, key in ipairs(OPTION_KEYS) do
-            if type(saved[key]) == "boolean" then config[key] = saved[key] end
+            if type(saved[key]) == "boolean" then
+                config[key] = saved[key]
+            end
         end
-        if saved.language == "auto" or texts[saved.language] then config.language = saved.language end
+        if saved.language == "auto" or texts[saved.language] then
+            config.language = saved.language
+        end
     end
 end
 
@@ -617,7 +621,7 @@ local function get_hunter()
     return hunter_character
 end
 
-local function get_wp_type()
+local function get_weapon_type()
     local hunter = get_hunter()
     if not hunter then return nil end
     return hunter:get_WeaponType()
@@ -634,8 +638,6 @@ local function get_input()
     if not hunter_context then return nil end
     local hunter_action_arg = hunter_context:get_ActionArg()
     if not hunter_action_arg then return nil end
-    -- local player_command_result = hunter_context:get_CommandResult()
-    -- if not player_command_result then return nil end
 
     local gamepad = sdk.get_native_singleton("via.hid.GamePad")
     local gamepad_type = sdk.find_type_definition("via.hid.GamePad")
@@ -652,13 +654,8 @@ local function get_input()
     output.start_input_world_dir = hunter_action_arg:get_StartInputWorldDir()
     output.is_aim = hunter_action_arg:get_IsAim()
     output.camera_lookat_dir = hunter_action_arg:get_CameraLookAtDir()
-    
-    -- output.is_enable_input_world_dir = hunter_action_arg:get_IsEnableInputWorldDir()
-    -- output.input_world_dir = hunter_action_arg:get_InputWorldDir()
-    -- output.lstick = player_command_result:get_LStick() -- in some actions the Lstick is disabled, so use the homemade virtual lstick instead
-    -- output.lstick_magnitude = player_command_result:get_LStickMagnitude()
-    -- output.is_enable_lstick = player_command_result:get_IsEnableLStick()
 
+    -- the stick comes from the raw devices: the command result's LStick is disabled in some actions
     output.gamepad_raw_lstick = gamepad_device:get_RawAxisL()
     output.gamepad_lstick = gamepad_device:get_AxisL()
     output.W_down = keyboard_device:isDown(87) -- W key
@@ -696,7 +693,8 @@ local function get_input()
 
     local virtual_input_world_x, virtual_input_world_z = 0.0, 0.0
     if virtual_lstick:length() > 0 then
-        virtual_input_world_x, virtual_input_world_z = rotate(camera_front_dir.x, camera_front_dir.z, math.atan(virtual_lstick.x, virtual_lstick.y))
+        virtual_input_world_x, virtual_input_world_z = rotate(camera_front_dir.x, camera_front_dir.z,
+            math.atan(virtual_lstick.x, virtual_lstick.y))
     end
     output.virtual_input_world_dir = Vector3f.new(virtual_input_world_x, 0, virtual_input_world_z)
 
@@ -741,12 +739,14 @@ local levers = {
 local was_full = false
 local game_frames = 0.0 -- the hunter's DeltaTime added up, advanced once per frame
 
-local function signed_angle(ref_x, ref_z, x, z)
-    return math.deg(math.atan(ref_x * z - ref_z * x, ref_x * x + ref_z * z))
+local function signed_angle(reference_x, reference_z, x, z)
+    return math.deg(math.atan(reference_x * z - reference_z * x, reference_x * x + reference_z * z))
 end
 
 local function advance_lever(lever, angle, full, just_full, now)
-    if lever.step > 0 and now > lever.deadline then lever.step = 0 end
+    if lever.step > 0 and now > lever.deadline then
+        lever.step = 0
+    end
     if lever.step == 0 then
         if just_full and angle and math.abs(angle) >= 180 - LEVER_ANGLE then
             lever.step, lever.deadline = 1, now + LEVER_WINDOW
@@ -771,8 +771,8 @@ local function hotkey_maintainer()
         stick_angle = math.deg(math.atan(input.virtual_lstick.x, input.virtual_lstick.y))
         local transform = get_hunter_transform()
         if transform then
-            local forward, dir = transform.forward, input.virtual_input_world_dir
-            world_angle = signed_angle(forward.x, forward.z, dir.x, dir.z)
+            local forward, input_direction = transform.forward, input.virtual_input_world_dir
+            world_angle = signed_angle(forward.x, forward.z, input_direction.x, input_direction.z)
         end
     end
     advance_lever(levers.stick, stick_angle, full, just_full, now)
@@ -803,9 +803,9 @@ local last_action = nil
 
 H.on_commands(function()
     if not config.enabled or not config.hotkey_left_double_stab or triangle_back_forward then return end
-    for _, cmd in ipairs(H.find_commands("1Trigger", TRIANGLE_BUTTON)) do
-        if H.command("normal", cmd) then
-            local section = H.command_section(cmd)
+    for _, command in ipairs(H.find_commands("1Trigger", TRIANGLE_BUTTON)) do
+        if H.command("normal", command) then
+            local section = H.command_section(command)
             if section == "pre" or section == "cancel" then
                 triangle_back_forward = take_back_forward()
                 return
@@ -824,7 +824,9 @@ re.on_application_entry("UpdateMotionFrame", function()
         last_action = action
         triangle_back_forward = false
     end
-    if config.enabled and config.hotkey_left_double_stab and hunter:get_WeaponType() == 10 then hotkey_maintainer() end
+    if config.enabled and config.hotkey_left_double_stab and hunter:get_WeaponType() == 10 then
+        hotkey_maintainer()
+    end
 end)
 
 -- --- Motions ---
@@ -843,42 +845,42 @@ local HOTKEY_ATTACKS = {
 
 -- { bank, charge, right } from the move attacks' front motions
 local function resolve_motions()
-    local c1, i1 = H.find_action(MOVE_ATTACK)
-    local c2, i2 = H.find_action(MOVE_ATTACK_2)
-    local a1 = c1 and H.action_object(c1, i1)
-    local a2 = c2 and H.action_object(c2, i2)
-    local m1 = a1 and a1:get_field("_FrontMot")
-    local m2 = a2 and a2:get_field("_FrontMot")
-    if type(m1) ~= "number" or type(m2) ~= "number" then return nil end
-    return { bank = m1 >> 12, charge = m1 & 0xFFF, right = m2 & 0xFFF }
+    local combo1_category, combo1_index = H.find_action(MOVE_ATTACK)
+    local combo2_category, combo2_index = H.find_action(MOVE_ATTACK_2)
+    local combo1_action = combo1_category and H.action_object(combo1_category, combo1_index)
+    local combo2_action = combo2_category and H.action_object(combo2_category, combo2_index)
+    local combo1_motion = combo1_action and combo1_action:get_field("_FrontMot")
+    local combo2_motion = combo2_action and combo2_action:get_field("_FrontMot")
+    if type(combo1_motion) ~= "number" or type(combo2_motion) ~= "number" then return nil end
+    return { bank = combo1_motion >> 12, charge = combo1_motion & 0xFFF, right = combo2_motion & 0xFFF }
 end
 
 local chain = nil -- the running motion sequence
 
-local function play(m, steps)
-    chain = H.play_motions(steps, { bank = m.bank })
+local function play(motions, steps)
+    chain = H.play_motions(steps, { bank = motions.bank })
 end
 
 -- left double stab, then the end of the right double stab
-local function left_double_stab(m)
+local function left_double_stab(motions)
     return {
         { id = LEFT_DOUBLE_STAB, start = 0, interp = 10, to_frame = 55 },
-        { id = m.right, start = 70, interp = 20, mode = 2, curve = 1 },
+        { id = motions.right, start = 70, interp = 20, mode = 2, curve = 1 },
     }
 end
 
-local function right_double_stab(m)
-    return { { id = m.right, start = 0, interp = 20, mode = 2, curve = 1 } }
+local function right_double_stab(motions)
+    return { { id = motions.right, start = 0, interp = 20, mode = 2, curve = 1 } }
 end
 
 -- charge stab (restart: play it from the start, else it is already playing), and with
 -- "Charge Stab -> Charge Double Stab" the double stabs after it
-local function charge_stab(m, restart)
-    local steps = { { id = m.charge, start = restart and 0 or nil, interp = 10 } }
+local function charge_stab(motions, restart)
+    local steps = { { id = motions.charge, start = restart and 0 or nil, interp = 10 } }
     if config.charge_stab_double_stab then
         steps[1].to_frame = 15
         steps[2] = { id = LEFT_DOUBLE_STAB, start = 5, interp = 20, mode = 2, curve = 1, to_frame = 55 }
-        steps[3] = { id = m.right, start = 70, interp = 20, mode = 2, curve = 1 }
+        steps[3] = { id = motions.right, start = 70, interp = 20, mode = 2, curve = 1 }
     end
     return steps
 end
@@ -888,8 +890,8 @@ local function in_left_double_stab()
     return chain ~= nil and chain.active and chain.steps[chain.step].id == LEFT_DOUBLE_STAB
 end
 
-local function master_action(ptr)
-    local action = sdk.to_managed_object(ptr)
+local function master_action(action_pointer)
+    local action = sdk.to_managed_object(action_pointer)
     local hunter = action and action:get_Chara()
     if not (hunter and hunter:get_IsMaster() and hunter:get_IsUserControl()) then return nil end
     return action
@@ -911,14 +913,15 @@ end, function(retval)
     if not action then return retval end
     storage.attack = nil
     local name = storage.attack_name
-    local m = resolve_motions()
-    if not m then return retval end
+    local motions = resolve_motions()
+    if not motions then return retval end
 
     if (config.hotkey_left_double_stab and triangle_back_forward and HOTKEY_ATTACKS[name])
         or (config.combo1_no_charge and name == NO_COMBO) then
-        play(m, left_double_stab(m))
-    elseif config.charge_stab_double_stab and action:get_field("_Motion") == ((m.bank << 12) | m.charge) then
-        play(m, charge_stab(m, false))
+        play(motions, left_double_stab(motions))
+    elseif config.charge_stab_double_stab
+        and action:get_field("_Motion") == ((motions.bank << 12) | motions.charge) then
+        play(motions, charge_stab(motions, false))
     end
     return retval
 end)
@@ -935,32 +938,34 @@ function(args)
     storage.combo2 = action:get_type_definition():get_full_name() == MOVE_ATTACK_2
     if storage.front and storage.combo2 and config.combo2_charge_stab then
         -- reset first so the charge stab set after doEnter always starts over
-        local m = resolve_motions()
-        if m then H.change_motion(m.bank, 0, 0.0, 0.0) end
+        local motions = resolve_motions()
+        if motions then
+            H.change_motion(motions.bank, 0, 0.0, 0.0)
+        end
     end
 end, function(retval)
     local storage = thread.get_hook_storage()
     if not (storage and storage.move_attack) then return retval end
     storage.move_attack = nil
     local front, combo2 = storage.front, storage.combo2
-    local m = resolve_motions()
-    if not m then return retval end
+    local motions = resolve_motions()
+    if not motions then return retval end
 
     if config.hotkey_left_double_stab and triangle_back_forward then
-        play(m, left_double_stab(m))
+        play(motions, left_double_stab(motions))
     elseif not front then
         return retval
     elseif not combo2 and config.combo1_no_charge then
-        play(m, left_double_stab(m))
+        play(motions, left_double_stab(motions))
     elseif combo2 and config.combo2_charge_stab then
-        play(m, charge_stab(m, true))
+        play(motions, charge_stab(motions, true))
     elseif config.always_left_double_stab and (combo2 or in_left_double_stab()) then
-        play(m, left_double_stab(m))
+        play(motions, left_double_stab(motions))
     elseif in_left_double_stab() then
         -- the attack came during a left double stab: continue with the right one
-        play(m, right_double_stab(m))
+        play(motions, right_double_stab(motions))
     elseif not combo2 and config.charge_stab_double_stab then
-        play(m, charge_stab(m, false))
+        play(motions, charge_stab(motions, false))
     end
     return retval
 end)
@@ -968,23 +973,35 @@ end)
 -- --- UI ---
 
 re.on_draw_ui(function()
-    local t = texts[H.ui_language(config.language, texts)]
+    local text = texts[H.ui_language(config.language, texts)]
     -- "###" keeps the node's id (and its open state) when the language changes
-    if imgui.tree_node(t.title .. "###IGBetterStab") then
+    if imgui.tree_node(text.title .. "###IGBetterStab") then
         local changed
-        changed, config.enabled = imgui.checkbox(t.enabled .. "###IGBSEnabled", config.enabled)
+        changed, config.enabled = imgui.checkbox(text.enabled .. "###IGBSEnabled", config.enabled)
         local language_index = 1
-        for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
+        for index, code in ipairs(LANGUAGE_CODES) do
+            if code == config.language then
+                language_index = index
+            end
+        end
         local new_index
-        changed, new_index = imgui.combo(t.language_label .. "###IGBSLanguage", language_index, { t.lang_auto, "English", "中文" })
-        if changed then config.language = LANGUAGE_CODES[new_index] end
+        changed, new_index = imgui.combo(text.language_label .. "###IGBSLanguage", language_index,
+            { text.lang_auto, "English", "中文" })
+        if changed then
+            config.language = LANGUAGE_CODES[new_index]
+        end
 
-        changed, config.charge_stab_double_stab = imgui.checkbox(t.charge_stab_double_stab .. "###IGBSChargeDouble", config.charge_stab_double_stab)
-        changed, config.combo1_no_charge = imgui.checkbox(t.combo1_no_charge .. "###IGBSCombo1", config.combo1_no_charge)
-        changed, config.combo2_charge_stab = imgui.checkbox(t.combo2_charge_stab .. "###IGBSCombo2", config.combo2_charge_stab)
-        changed, config.always_left_double_stab = imgui.checkbox(t.always_left_double_stab .. "###IGBSAlwaysLeft", config.always_left_double_stab)
-        imgui.text(t.hotkey_hint)
-        changed, config.hotkey_left_double_stab = imgui.checkbox(t.hotkey_left_double_stab .. "###IGBSHotkey", config.hotkey_left_double_stab)
+        changed, config.charge_stab_double_stab = imgui.checkbox(
+            text.charge_stab_double_stab .. "###IGBSChargeDouble", config.charge_stab_double_stab)
+        changed, config.combo1_no_charge = imgui.checkbox(
+            text.combo1_no_charge .. "###IGBSCombo1", config.combo1_no_charge)
+        changed, config.combo2_charge_stab = imgui.checkbox(
+            text.combo2_charge_stab .. "###IGBSCombo2", config.combo2_charge_stab)
+        changed, config.always_left_double_stab = imgui.checkbox(
+            text.always_left_double_stab .. "###IGBSAlwaysLeft", config.always_left_double_stab)
+        imgui.text(text.hotkey_hint)
+        changed, config.hotkey_left_double_stab = imgui.checkbox(
+            text.hotkey_left_double_stab .. "###IGBSHotkey", config.hotkey_left_double_stab)
 
         imgui.tree_pop()
     end
