@@ -112,7 +112,7 @@ def generated_lines(lines):
 
 
 def ends_expression(kind, value):
-    if kind in ("number", "string", "long_string"):
+    if kind in ("number", "string", "long_string", "label"):
         return True
     if kind == "name":
         return value not in KEYWORDS or value in EXPRESSION_END_WORDS
@@ -122,7 +122,7 @@ def ends_expression(kind, value):
 def starts_statement(kind, value):
     if kind == "name":
         return value not in KEYWORDS or value in STATEMENT_START_WORDS
-    return value == "::"
+    return kind == "label"
 
 
 def is_guard(line_tokens):
@@ -136,8 +136,23 @@ def is_guard(line_tokens):
     return after_then in ("return", "break", "goto")
 
 
+def merge_labels(tokens):
+    """a goto label ::name:: is one statement"""
+    merged = []
+    index = 0
+    while index < len(tokens):
+        if tokens[index][1] == "::" and index + 2 < len(tokens) and tokens[index + 2][1] == "::":
+            merged.append(("label", "::" + tokens[index + 1][1] + "::", tokens[index][2]))
+            index += 3
+        else:
+            merged.append(tokens[index])
+            index += 1
+    return merged
+
+
 def several_statements(tokens):
     """line -> number of statements, for lines holding more than one"""
+    tokens = merge_labels(tokens)
     extra = defaultdict(int)
     tokens_by_line = defaultdict(list)
     previous = None

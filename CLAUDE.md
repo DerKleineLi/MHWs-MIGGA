@@ -43,6 +43,16 @@ released separately on Nexus (profile: Actri) and managed as its own Fluffy Mod 
 - Mods ask for modules with `-- #helpers a, b` ... `-- #end helpers`; `python tools/helpers/inline.py` fills the block
   (only the listed modules + their requires). Edit `tools/helpers/*.lua`, never the generated block. See `tools/helpers/README.md`.
 
+## Code style (checked by `python tools/lua_check.py audit`)
+- One statement per line; the only one-line form is a guard `if <cond> then return/break end`.
+- Names say what they hold, in full words: no single letters (except `_`, `H`, x/y/z, numeric-for `i`/`j`),
+  no letter+digit, no vague words (data, value, result, object...), no abbreviations (cmd, td, wp, fn...).
+- Lines up to 110 characters (a long string literal may run over; never split a string into `..` parts).
+- File header: one `--[[ title / description / How it works --]]` block at the top; sections `-- --- Title ---`.
+- Cleanups must not change behavior: `python tools/lua_check.py same <file>` compiles HEAD and the working
+  file in the running game and compares bytecode without debug info (renamed internal fields show as constants).
+- Never rename JSON config/preset keys, globals shared between mods, or the helper API.
+
 ## Dev loop
 1. Edit `reframework/autorun/<mod>.lua` in the repo.
 2. `tools\ref.cmd sync <mod-id>`.
