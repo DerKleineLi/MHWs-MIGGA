@@ -621,12 +621,6 @@ local function get_hunter()
     return hunter_character
 end
 
-local function get_weapon_type()
-    local hunter = get_hunter()
-    if not hunter then return nil end
-    return hunter:get_WeaponType()
-end
-
 local function get_input()
     local player_manager = sdk.get_managed_singleton("app.PlayerManager")
     if not player_manager then return nil end
