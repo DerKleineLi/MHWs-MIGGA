@@ -495,8 +495,9 @@ re.on_frame(function()
 end)
 
 local pending_controller = nil
-local merged_setting_method = sdk.find_type_definition("app.cPlayerCommandController")
-    :get_method("systemMergedInputSetting")
+local command_controller_type = sdk.find_type_definition("app.cPlayerCommandController")
+local merged_setting_method = command_controller_type
+    and command_controller_type:get_method("systemMergedInputSetting")
 if merged_setting_method then
     sdk.hook(merged_setting_method, function(args)
         pending_controller = sdk.to_managed_object(args[2])
