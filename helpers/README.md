@@ -92,6 +92,13 @@ starts, which would replace a motion changed earlier. A step without `start` kee
 that is playing (only waits for `to_frame`). The sequence stops by itself when another motion
 takes over.
 
+Looping fall (IG Kinsect Slash): `loop = true` restarts the step's motion from `start` (with its
+blend) a couple of frames before the motion's end, until another motion takes over (landing):
+
+```lua
+H.play_motions({ { id = 190, start = 0, interp = 20, mode = 2, curve = 1, loop = true } }, { bank = 20 })
+```
+
 State jump (other action, same motion):
 
 ```lua
