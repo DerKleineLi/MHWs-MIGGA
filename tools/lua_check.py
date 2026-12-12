@@ -434,7 +434,8 @@ def same(arguments):
         if game:
             command += ["-Game", game]
         try:
-            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace")
         finally:
             os.unlink(script_path)
         match = re.search(r'=> "(.*)"', result.stdout, re.S)
