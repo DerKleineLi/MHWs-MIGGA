@@ -634,6 +634,7 @@ local OPTION_KEYS = {
     "air_motion_on_wall",
     "always_recall_kinsect",
     "charge_on_red",
+    "circle_on_release",
     "skip_kinsect_catch",
     "skip_stand_up",
     "skip_land_up",
@@ -673,6 +674,7 @@ local texts = {
         always_recall_kinsect = "Recall the kinsect even when it is on the arm",
         charge = "Charge",
         charge_on_red = "Start charging when red is gained while holding the button",
+        circle_on_release = "Circle attacks come out on release (hold to charge, also before red arrives)",
         fixed = "Fixed by the game (kept for older versions)",
         skip_kinsect_catch = "Skip the kinsect catch (fixed in TU1)",
         skip_stand_up = "Skip standing up after being knocked down (fixed in 1.021.00)",
@@ -706,6 +708,7 @@ local texts = {
         always_recall_kinsect = "已收虫的状态下也可收虫",
         charge = "蓄力",
         charge_on_red = "按住蓄力键时获得红灯也能开始蓄力",
+        circle_on_release = "圆圈改为松开时出招（按住可蓄力，红灯到手前也可先按住）",
         fixed = "游戏已修复（为旧版本保留）",
         skip_kinsect_catch = "跳过收虫时接住猎虫的动作（已在 TU1 修复）",
         skip_stand_up = "跳过被击飞后的起身动画（已在 1.021.00 修复）",
@@ -733,6 +736,7 @@ local config = {
     air_motion_on_wall = false,
     always_recall_kinsect = true,
     charge_on_red = true,
+    circle_on_release = true,
     skip_kinsect_catch = true,
     skip_stand_up = false,
     skip_land_up = false,
@@ -1120,6 +1124,58 @@ re.on_application_entry("UpdateMotionFrame", function()
     end
 end)
 
+-- Circle on release: a circle press acts when pressed, so a press meant to start a charge comes out
+-- as an attack (holding through a kinsect recall before its red arrives gives the leaping slash; with
+-- red, the run after a focus strike does too). While the button is held a press is blocked and
+-- remembered; it is sent when the button is let go. After a charge the game handles the extra press
+-- itself. The recall input (keep + circle) is another command and stays.
+local CHARGE_BUTTON = 1 -- button index of circle in the input commands
+local CIRCLE_PRESS_CHECKERS = {
+    "1Trigger",
+    "1TriggerLStick",
+    "1TriggerLStickOff",
+    "1TriggerLStickFront",
+    "1TriggerLStickBack",
+    "1TriggerLStickLeft",
+    "1TriggerLStickRight",
+}
+
+local function circle_press_commands()
+    local commands = {}
+    for _, checker in ipairs(CIRCLE_PRESS_CHECKERS) do
+        for _, command in ipairs(H.find_commands(checker, CHARGE_BUTTON)) do
+            commands[#commands + 1] = command
+        end
+    end
+    return commands
+end
+
+local delayed_press = nil -- command -> { normal = bool, cancel = bool } of the press waiting for the release
+H.on_commands(function()
+    if not (active and config.circle_on_release) then
+        delayed_press = nil
+        return
+    end
+    local hold = H.find_commands("1Keep", CHARGE_BUTTON)[1]
+    local held = hold ~= nil and H.command("keep", hold)
+    for _, command in ipairs(circle_press_commands()) do
+        local normal = H.command("normal", command)
+        local cancel = H.command("cancel", command)
+        if held and (normal or cancel) then
+            delayed_press = delayed_press or {}
+            delayed_press[command] = { normal = normal, cancel = cancel }
+            H.set_command("normal", command, false)
+            H.set_command("cancel", command, false)
+        end
+    end
+    if held or not delayed_press then return end
+    for command, bits in pairs(delayed_press) do
+        H.set_command("normal", command, bits.normal)
+        H.set_command("cancel", command, bits.cancel)
+    end
+    delayed_press = nil
+end)
+
 -- Missed air focus strike: a dodge press requests the air dodge (see AIR_STRIKE_MOTION). A press
 -- before the flags count as open waits for them, like a pre-input.
 local dodge_pending = false
@@ -1425,6 +1481,7 @@ re.on_draw_ui(function()
 
     imgui.text(text.charge)
     checkbox(text, "charge_on_red")
+    checkbox(text, "circle_on_release")
 
     imgui.text(text.kinsect)
     checkbox(text, "always_recall_kinsect")
