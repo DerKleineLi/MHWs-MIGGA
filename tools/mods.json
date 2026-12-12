@@ -11,7 +11,7 @@
     { "id": "kinsect_dont_come_back", "fluffy": "Kinsect_dont_come_back", "files": ["reframework/autorun/Kinsect_dont_come_back.lua"] },
     { "id": "kinsect_smart_extracts", "fluffy": "Kinsect_Smart_Extracts", "files": ["reframework/autorun/Kinsect_smart_extracts.lua"] },
     { "id": "mv_manager",       "fluffy": "motion_value_manager",         "files": ["reframework/autorun/MV_manager.lua"],
-      "presets": ["reframework/data/MVManagerPresets/GS_parry_dmg_fix.json", "reframework/data/MVManagerPresets/IG_kinsect_slash.json", "reframework/data/MVManagerPresets/IG_right_double_stab.json"] },
+      "presets": ["reframework/data/MVManagerPresets/GS_parry_dmg_fix.json", "reframework/data/MVManagerPresets/IG_kinsect_slash.json"] },
     { "id": "no_keylag",        "fluffy": "No_KeyLag",                    "files": ["reframework/autorun/No_KeyLag.lua"] },
     { "id": "omnimove",         "fluffy": "OmniMove",                     "files": ["reframework/autorun/OmniMove.lua"],
       "presets": ["reframework/data/OmniMovePresets/HBG_recoil.json", "reframework/data/OmniMovePresets/IG_focus_strike.json", "reframework/data/OmniMovePresets/IG_move_slash.json"] },
