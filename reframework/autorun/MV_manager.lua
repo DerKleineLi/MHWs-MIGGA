@@ -130,6 +130,15 @@ function H.find_action(name, layer, nth)
     return id[1], id[2]
 end
 
+-- class full names of every action of the current weapon on a layer, sorted
+function H.action_names(layer)
+    local index_table = names(layer)
+    local list = {}
+    for name in pairs(index_table and index_table.by_name or {}) do list[#list + 1] = name end
+    table.sort(list)
+    return list
+end
+
 -- the action object (e.g. app.Wp10Action.cBatonMoveAttack) for reading its data
 function H.action_object(category, index, layer)
     local hunter = H.master_hunter()
@@ -3570,7 +3579,7 @@ re.on_draw_ui(function()
         for i, code in ipairs(LANGUAGE_CODES) do if code == config.language then language_index = i end end
         changed, language_index = imgui.combo(t.language_label .. "##MVM_language", language_index, { t.lang_auto, "English", "中文" })
         if changed then config.language = LANGUAGE_CODES[language_index] end
-        if lang == "zh" then imgui.text_colored(t.name_tip, 0xFF80C0FF) end
+        if lang == "zh" then imgui.text(t.name_tip) end
 
         if imgui.tree_node(t.global .. "###MVM_global") then
             imgui.text(t.global_hint)

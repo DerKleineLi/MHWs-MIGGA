@@ -130,6 +130,15 @@ function H.find_action(name, layer, nth)
     return id[1], id[2]
 end
 
+-- class full names of every action of the current weapon on a layer, sorted
+function H.action_names(layer)
+    local index_table = names(layer)
+    local list = {}
+    for name in pairs(index_table and index_table.by_name or {}) do list[#list + 1] = name end
+    table.sort(list)
+    return list
+end
+
 -- the action object (e.g. app.Wp10Action.cBatonMoveAttack) for reading its data
 function H.action_object(category, index, layer)
     local hunter = H.master_hunter()
@@ -777,6 +786,7 @@ local texts = {
     },
     zh = {
         title = "万向移动 (OmniMove)",
+        name_tip = "用输入法直接输入中文会显示成 ?：请在别处输入后用 Ctrl+V 粘贴。",
         enabled = "启用",
         language_label = "语言",
         lang_auto = "自动（跟随游戏）",
@@ -1127,6 +1137,7 @@ re.on_draw_ui(function()
             config.language = LANGUAGE_CODES[language_index]
             config_changed = true
         end
+        if lang == "zh" then imgui.text(t.name_tip) end
 
         if imgui.tree_node(t.stick .. "###OM_stick") then
             changed, config.LStick_active_threshold = imgui.drag_float(t.active_threshold .. "##at", config.LStick_active_threshold, 0.01, 0, 1.0, "%.2f")
