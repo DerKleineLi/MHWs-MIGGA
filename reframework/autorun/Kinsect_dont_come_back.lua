@@ -642,7 +642,11 @@ end)
 
 H.on_commands(function()
     if not config.enabled or config.item_button_recall == 1 then return end
-    local item_commands = H.find_commands("1Trigger", ITEM_BUTTON)
+    -- the plain press, and the press with the stick tilted (moving: it sheathes while moving)
+    local item_commands = {}
+    for _, checker in ipairs({ "1Trigger", "1TriggerLStick" }) do
+        for _, cmd in ipairs(H.find_commands(checker, ITEM_BUTTON)) do item_commands[#item_commands + 1] = cmd end
+    end
     local pressed = false
     for _, cmd in ipairs(item_commands) do
         if H.command("normal", cmd) then pressed = true break end
