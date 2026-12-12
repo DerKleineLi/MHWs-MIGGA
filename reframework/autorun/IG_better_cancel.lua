@@ -26,7 +26,12 @@ How it works:
   roll asks the glaive's cancel track (Wp10Cancel Dodge), and its pre-input follows the ground
   attacks' (from about frame 11); sheathed the roll is the common one and asks the common track
   (HunterCommonCancel Dodge), and a press anywhere in the roll waits for the delay.
-- Skips (kinsect catch, stand up, landing) replace an action request by another.
+- Skips (kinsect catch, stand up, landing) replace an action request by another. So does Rising
+  Spiral Slash with focus mode: after the enhanced Descending Thrust a circle pressed before its
+  window is kept and comes out as the enhanced Wide Sweep when the window opens; that move picks
+  Rising Spiral Slash only if the circle press is on that very frame (with focus mode held), so a
+  kept press gives Tornado Slash. The mod swaps that Tornado Slash for Rising Spiral Slash when a
+  circle press during the landing was made with focus mode held.
 - Everything acts on the local player only. Time is counted in game frames (1 = 1/60 s).
 --]]
 
@@ -623,6 +628,7 @@ local OPTION_KEYS = {
     "dodge_imba",
     "jump",
     "ground_attacks",
+    "rising_spiral_on_focus",
     "air",
     "air_imba",
     "infinite_air_dodge",
@@ -659,6 +665,7 @@ local texts = {
         dodge_imba = "Dodge cancel at any time",
         jump = "Faster vault",
         ground_attacks = "Faster ground attack chains",
+        rising_spiral_on_focus = "After a Descending Thrust: Focus Mode + Strong Attack always gives Rising Spiral Slash",
         air = "Air",
         air_actions = "Faster air action chains",
         air_imba = "Cancel air actions at any time",
@@ -674,7 +681,7 @@ local texts = {
         always_recall_kinsect = "Recall the kinsect even when it is on the arm",
         charge = "Charge",
         charge_on_red = "Start charging when red is gained while holding the button",
-        circle_on_release = "Circle attacks come out on release (hold to charge, also before red arrives)",
+        circle_on_release = "Circle attacks come out on release",
         fixed = "Fixed by the game (kept for older versions)",
         skip_kinsect_catch = "Skip the kinsect catch (fixed in TU1)",
         skip_stand_up = "Skip standing up after being knocked down (fixed in 1.021.00)",
@@ -693,6 +700,7 @@ local texts = {
         dodge_imba = "任意时机翻滚取消",
         jump = "更快起跳",
         ground_attacks = "地面攻击更快衔接",
+        rising_spiral_on_focus = "下戳后：集中+重攻击必出升虫",
         air = "空中",
         air_actions = "空中动作更快衔接",
         air_imba = "任意取消空中动作",
@@ -708,7 +716,7 @@ local texts = {
         always_recall_kinsect = "已收虫的状态下也可收虫",
         charge = "蓄力",
         charge_on_red = "按住蓄力键时获得红灯也能开始蓄力",
-        circle_on_release = "圆圈改为松开时出招（按住可蓄力，红灯到手前也可先按住）",
+        circle_on_release = "圆圈改为松开时出招",
         fixed = "游戏已修复（为旧版本保留）",
         skip_kinsect_catch = "跳过收虫时接住猎虫的动作（已在 TU1 修复）",
         skip_stand_up = "跳过被击飞后的起身动画（已在 1.021.00 修复）",
@@ -725,6 +733,7 @@ local config = {
     dodge_imba = false,
     jump = true,
     ground_attacks = true,
+    rising_spiral_on_focus = true,
     air = true,
     air_imba = false,
     easier_stabbing_on_wall = false,
@@ -828,6 +837,10 @@ local IDLE = WP10_ACTION .. "cIdle"
 local STAND_UP_TO_MOVE = WP10_ACTION .. "cDownFaceDownToMove"
 local STAND_UP = WP10_ACTION .. "cDownFaceDownStandUp"
 local INSECT_CATCH = "app.Wp10SubAction.cInsectCatchGesture"
+local ENHANCED_DIVE_LANDING = WP10_ACTION .. "cBatonJDiveAttackLandSuper"
+local TORNADO_SLASH = WP10_ACTION .. "cBatonSpinSlashSuper"
+local RISING_SPIRAL_SLASH = WP10_ACTION .. "cBatonUpSlashSuper"
+local FOCUS_BUTTON = 18 -- button index of focus mode (L2) in the input commands
 
 -- frames after the start of the action before every flag opens (air marking option)
 local AIR_MARKING_FRAMES = 42
@@ -1150,6 +1163,29 @@ local function circle_press_commands()
     return commands
 end
 
+-- Rising Spiral Slash with focus mode (see the action requests): whether a circle press during the
+-- enhanced Descending Thrust landing was made with focus mode held. Read here, before circle on
+-- release holds the press back until the button is let go.
+local circle_with_focus = false
+
+local function focus_held()
+    for _, command in ipairs(H.find_commands("1Keep", FOCUS_BUTTON)) do
+        if H.command("keep", command) then return true end
+    end
+    return false
+end
+
+H.on_commands(function()
+    if not (active and config.rising_spiral_on_focus) then return end
+    if not H.is_action(ENHANCED_DIVE_LANDING) or not focus_held() then return end
+    for _, command in ipairs(circle_press_commands()) do
+        if H.command("normal", command) then
+            circle_with_focus = true
+            return
+        end
+    end
+end)
+
 local delayed_press = nil -- command -> { normal = bool, cancel = bool } of the press waiting for the release
 H.on_commands(function()
     if not (active and config.circle_on_release) then
@@ -1397,6 +1433,10 @@ function(args)
         return
     end
 
+    if name == ENHANCED_DIVE_LANDING then
+        circle_with_focus = false
+    end
+
     if skip_next_landing then
         skip_next_landing = false
         if name == LANDING then return sdk.PreHookResult.SKIP_ORIGINAL end
@@ -1411,6 +1451,10 @@ function(args)
     end
     if config.skip_land_up and name == LANDING_TO_MOVE then
         replacement = MOVE
+    end
+    if config.rising_spiral_on_focus and name == TORNADO_SLASH and H.is_action(ENHANCED_DIVE_LANDING)
+        and circle_with_focus then
+        replacement = RISING_SPIRAL_SLASH
     end
     if replacement then
         replacing = true
@@ -1468,6 +1512,7 @@ re.on_draw_ui(function()
     end
     checkbox(text, "jump")
     checkbox(text, "ground_attacks")
+    checkbox(text, "rising_spiral_on_focus")
 
     imgui.text(text.air)
     local _
