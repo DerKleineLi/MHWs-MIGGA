@@ -11,6 +11,8 @@ How it works (measured):
 - Hitting a monster during 466 (doOnHit_AttackPre): once R1 is released the hunter jumps off it
   (cEnemyStep, motion 193), and the kinsect is sent out (cPassFrontCurve), recalled first
   (cJumpSlashBack) when it cannot join yet. When the sent kinsect hits, it can be recalled.
+  Both recalls have an option per extract state: no triple up, triple up, and the expansion's
+  triple up after the held charge attack, in which red drains (get_ConsumeWaitTimerRed() > 0).
 - R1 released and no hit: the game ends 466 at about frame 41 and goes on with its miss fall
   467; from frame 40 (or 467) the mod plays the fall motion 190 instead (helpers: play_motions,
   looped) inside the same action, flying along the camera direction while slowing down; the game
@@ -646,6 +648,8 @@ local OPTION_KEYS = {
     "recall_kinsect_no_tripple_up",
     "recall_kinsect_on_hit_tripple_up",
     "recall_kinsect_on_hit_no_tripple_up",
+    "recall_kinsect_tripple_up_red_draining",
+    "recall_kinsect_on_hit_tripple_up_red_draining",
     "enemy_step_direction_fix",
     "enemy_step_direction_fix_lagged",
     "fall_direction_fix",
@@ -664,10 +668,11 @@ local texts = {
         unlimited_strike = "Unlimited kinsect slashes (no 3-strike limit)",
         fall_strike_chain = "Chain another aerial focus strike while falling after a miss",
         kinsect = "Kinsect",
-        recall_kinsect_tripple_up = "Recall kinsect before its colab attack (triple up)",
-        recall_kinsect_no_tripple_up = "Recall kinsect before its colab attack (no triple up)",
-        recall_kinsect_on_hit_tripple_up = "Recall kinsect when its colab attack hits (triple up)",
-        recall_kinsect_on_hit_no_tripple_up = "Recall kinsect when its colab attack hits (no triple up)",
+        tripple_up = "Triple up",
+        tripple_up_red_draining = "Triple up (red draining)",
+        no_tripple_up = "No triple up",
+        recall_kinsect = "Recall before its colab attack",
+        recall_kinsect_on_hit = "Recall when its colab attack hits",
         movement = "Movement",
         enemy_step_direction_fix = "Enemy step goes up-back instead of straight up",
         enemy_step_direction_fix_lagged = "Enemy step goes up-back (R1 still held on hit)",
@@ -686,10 +691,11 @@ local texts = {
         unlimited_strike = "无限操虫斩（无视 3 次限制）",
         fall_strike_chain = "打空下落时可再接操虫斩",
         kinsect = "猎虫",
-        recall_kinsect_tripple_up = "猎虫攻击前先召回（三灯）",
-        recall_kinsect_no_tripple_up = "猎虫攻击前先召回（非三灯）",
-        recall_kinsect_on_hit_tripple_up = "猎虫共斗命中后召回（三灯）",
-        recall_kinsect_on_hit_no_tripple_up = "猎虫共斗命中后召回（非三灯）",
+        tripple_up = "三灯",
+        tripple_up_red_draining = "三灯（红灯消耗中）",
+        no_tripple_up = "非三灯",
+        recall_kinsect = "猎虫攻击前先召回",
+        recall_kinsect_on_hit = "猎虫共斗命中后召回",
         movement = "移动",
         enemy_step_direction_fix = "修正舞踏方向（改为向后上）",
         enemy_step_direction_fix_lagged = "修正舞踏方向（命中时仍按住 R1 的情况下）",
@@ -710,6 +716,8 @@ local config = {
     recall_kinsect_no_tripple_up = true,
     recall_kinsect_on_hit_tripple_up = false,
     recall_kinsect_on_hit_no_tripple_up = true,
+    recall_kinsect_tripple_up_red_draining = false,
+    recall_kinsect_on_hit_tripple_up_red_draining = false,
     enemy_step_direction_fix = true,
     enemy_step_direction_fix_lagged = false,
     fall_direction_fix = true,
@@ -726,6 +734,12 @@ do
         for _, key in ipairs(OPTION_KEYS) do
             if type(saved[key]) == "boolean" then
                 config[key] = saved[key]
+            end
+        end
+        -- configs from before the red draining options: that state counted as triple up
+        for _, when in ipairs({ "recall_kinsect", "recall_kinsect_on_hit" }) do
+            if type(saved[when .. "_tripple_up_red_draining"]) ~= "boolean" then
+                config[when .. "_tripple_up_red_draining"] = config[when .. "_tripple_up"]
             end
         end
         if type(saved.release_grace) == "number" then
@@ -810,10 +824,23 @@ local function camera_direction()
     return { 0.0, look.y, math.sqrt(look.x * look.x + look.z * look.z) }
 end
 
-local function triple_up()
+-- extract states (the UI's columns) and recalls (its rows); option key: "<recall>_<state>"
+local RECALL_STATES = { "tripple_up", "tripple_up_red_draining", "no_tripple_up" }
+local RECALLS = { "recall_kinsect", "recall_kinsect_on_hit" }
+
+-- the current extract state: "no_tripple_up", "tripple_up", or "tripple_up_red_draining" (the
+-- expansion's triple up after the held charge attack, in which red drains)
+local function extract_state()
     local hunter = H.master_hunter()
     local handling = hunter and hunter:get_WeaponHandling()
-    return handling ~= nil and handling:get_IsTrippleUp()
+    if not (handling and handling:get_IsTrippleUp()) then return "no_tripple_up" end
+    if (handling:get_ConsumeWaitTimerRed() or 0) > 0 then return "tripple_up_red_draining" end
+    return "tripple_up"
+end
+
+-- whether a recall ("recall_kinsect", "recall_kinsect_on_hit") is on in the current extract state
+local function recall_option(when)
+    return config[when .. "_" .. extract_state()]
 end
 
 local function insect_can_join()
@@ -863,9 +890,7 @@ local function update_insect()
         insect_out = true -- after the request: the request hook clears it
         insect_send = false
     elseif not insect_recalled then
-        local recall = triple_up() and config.recall_kinsect_tripple_up
-            or not triple_up() and config.recall_kinsect_no_tripple_up
-        if recall then
+        if recall_option("recall_kinsect") then
             H.change_insect_action(INSECT_RECALL)
             insect_recalled = true
         else
@@ -1054,9 +1079,7 @@ function(args)
     local insect = sdk.to_managed_object(args[2])
     if not is_local(insect) then return end
     insect_out = false
-    local recall = triple_up() and config.recall_kinsect_on_hit_tripple_up
-        or not triple_up() and config.recall_kinsect_on_hit_no_tripple_up
-    if recall then
+    if recall_option("recall_kinsect_on_hit") then
         H.change_insect_action(INSECT_RECALL)
     end
 end)
@@ -1080,6 +1103,28 @@ sdk.hook(sdk.find_type_definition("app.Wp10Insect")
 local function checkbox(text, key)
     local changed
     changed, config[key] = imgui.checkbox(text[key] .. "###IGKS_" .. key, config[key])
+end
+
+-- the recall options as a grid: a row per recall, a column per extract state
+local function draw_recall_grid(text)
+    if not imgui.begin_table("###IGKS_recalls", 1 + #RECALL_STATES) then return end
+    imgui.table_setup_column(text.kinsect)
+    for _, state in ipairs(RECALL_STATES) do
+        imgui.table_setup_column(text[state])
+    end
+    imgui.table_headers_row()
+    for _, when in ipairs(RECALLS) do
+        imgui.table_next_row()
+        imgui.table_next_column()
+        imgui.text(text[when])
+        for _, state in ipairs(RECALL_STATES) do
+            imgui.table_next_column()
+            local key = when .. "_" .. state
+            local changed
+            changed, config[key] = imgui.checkbox("###IGKS_" .. key, config[key])
+        end
+    end
+    imgui.end_table()
 end
 
 re.on_draw_ui(function()
@@ -1107,11 +1152,7 @@ re.on_draw_ui(function()
     checkbox(text, "disable_scar_reaction")
     checkbox(text, "disable_scar_reaction_lagged")
 
-    imgui.text(text.kinsect)
-    checkbox(text, "recall_kinsect_tripple_up")
-    checkbox(text, "recall_kinsect_no_tripple_up")
-    checkbox(text, "recall_kinsect_on_hit_tripple_up")
-    checkbox(text, "recall_kinsect_on_hit_no_tripple_up")
+    draw_recall_grid(text)
 
     imgui.text(text.movement)
     checkbox(text, "enemy_step_direction_fix")
