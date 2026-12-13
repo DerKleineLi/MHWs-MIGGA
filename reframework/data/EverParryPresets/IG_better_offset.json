@@ -8,6 +8,7 @@
                 {
                     "change_action_category": 2,
                     "change_action_index": 53,
+                    "change_action_layer": 0,
                     "effect_type": "change_action",
                     "enabled": true,
                     "end_frame": 1000,
@@ -21,6 +22,9 @@
             "name": "IG_ground_offset",
             "segments": [
                 {
+                    "change_action_category": 0,
+                    "change_action_index": 0,
+                    "change_action_layer": 0,
                     "effect_type": "parry",
                     "enabled": true,
                     "end_frame": 45,
@@ -34,6 +38,9 @@
             "name": "IG_ground_weak_offset",
             "segments": [
                 {
+                    "change_action_category": 0,
+                    "change_action_index": 0,
+                    "change_action_layer": 0,
                     "effect_type": "parry",
                     "enabled": true,
                     "end_frame": 45,
@@ -47,6 +54,9 @@
             "name": "IG_air_offset_air",
             "segments": [
                 {
+                    "change_action_category": 0,
+                    "change_action_index": 0,
+                    "change_action_layer": 0,
                     "effect_type": "parry",
                     "enabled": true,
                     "end_frame": 1000,
@@ -62,6 +72,92 @@
                 {
                     "change_action_category": 2,
                     "change_action_index": 53,
+                    "change_action_layer": 0,
+                    "effect_type": "change_action",
+                    "enabled": true,
+                    "end_frame": 1000,
+                    "invisible_time": 0.5,
+                    "parry_value": 90.0,
+                    "start_frame": 0
+                }
+            ]
+        },
+        "10_0_520_30": {
+            "action": "app.Wp10Action.cBatonMarkingFront",
+            "name": "IG_marking_front",
+            "segments": [
+                {
+                    "change_action_category": 2,
+                    "change_action_index": 53,
+                    "change_action_layer": 0,
+                    "effect_type": "change_action",
+                    "enabled": true,
+                    "end_frame": 1000,
+                    "invisible_time": 0.5,
+                    "parry_value": 90.0,
+                    "start_frame": 0
+                }
+            ]
+        },
+        "10_0_520_31": {
+            "action": "app.Wp10Action.cBatonMarkingSecond",
+            "name": "IG_marking_second",
+            "segments": [
+                {
+                    "change_action_category": 2,
+                    "change_action_index": 53,
+                    "change_action_layer": 0,
+                    "effect_type": "change_action",
+                    "enabled": true,
+                    "end_frame": 1000,
+                    "invisible_time": 0.5,
+                    "parry_value": 90.0,
+                    "start_frame": 0
+                }
+            ]
+        },
+        "10_0_520_32": {
+            "action": "app.Wp10Action.cBatonMarkingLeft",
+            "name": "IG_marking_left",
+            "segments": [
+                {
+                    "change_action_category": 2,
+                    "change_action_index": 53,
+                    "change_action_layer": 0,
+                    "effect_type": "change_action",
+                    "enabled": true,
+                    "end_frame": 1000,
+                    "invisible_time": 0.5,
+                    "parry_value": 90.0,
+                    "start_frame": 0
+                }
+            ]
+        },
+        "10_0_520_33": {
+            "action": "app.Wp10Action.cBatonMarkingRight",
+            "name": "IG_marking_right",
+            "segments": [
+                {
+                    "change_action_category": 2,
+                    "change_action_index": 53,
+                    "change_action_layer": 0,
+                    "effect_type": "change_action",
+                    "enabled": true,
+                    "end_frame": 1000,
+                    "invisible_time": 0.5,
+                    "parry_value": 90.0,
+                    "start_frame": 0
+                }
+            ]
+        },
+        "10_0_520_34": {
+            "action": "app.Wp10Action.cBatonMarkingBack",
+            "name": "IG_marking_back",
+            "segments": [
+                {
+                    "change_action_category": 2,
+                    "change_action_index": 53,
+                    "change_action_layer": 0,
                     "effect_type": "change_action",
                     "enabled": true,
                     "end_frame": 1000,
