@@ -8,6 +8,9 @@ How it works:
   The sequence switches motions at set frames and stops by itself when another motion takes
   over (the player did something else), so no per-frame rules can fire on the mod's own motions.
 - The action itself does not change: the next inputs follow that action's branches.
+- After a Wide Sweep the combo 1 move attack (enhanced) opens with a stab of its own (motion 322)
+  that runs into the charge stab at its frame 23; it gets the combo 1 swap, with the charge stab
+  played from the start.
 - Motion IDs come from the action data: charge stab = cBatonMoveAttack._FrontMot, right double
   stab = cBatonMoveAttack2._FrontMot. The left double stab (278) is not used by any action.
 - Hotkey input (back + forward + attack) is read from the raw pad/keyboard (unchanged).
@@ -959,7 +962,9 @@ end, function(retval)
         -- the attack came during a left double stab: continue with the right one
         play(motions, right_double_stab(motions))
     elseif not combo2 and config.charge_stab_double_stab then
-        play(motions, charge_stab(motions, false))
+        -- restart unless the charge stab is already playing (after a Wide Sweep it is not)
+        local _, motion_id = H.get_motion()
+        play(motions, charge_stab(motions, motion_id ~= motions.charge))
     end
     return retval
 end)
