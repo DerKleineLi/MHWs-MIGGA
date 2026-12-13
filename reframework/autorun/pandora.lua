@@ -6,10 +6,10 @@ installed (motion values of the mod's shells).
 
 How it works:
 - Every motion update the base layer (0) and the sub layer (3) motions are looked up by
-  "weapon_layer_bank_motion" (weapon -1 for motions outside bank 20). Every enabled preset holding the
-  key adds its segments (presets add up). When the motion reaches a segment's start frame, each of its
-  shoot args is registered and fired after its delay (counted in the hunter's time, so hit stop and
-  pauses wait too).
+  "weapon_layer_bank_motion" (weapon -1 for motions outside the weapon banks 20 and 520). Every
+  enabled preset holding the key adds its segments (presets add up). When the motion reaches a
+  segment's start frame, each of its shoot args is registered and fired after its delay (counted in
+  the hunter's time, so hit stop and pauses wait too).
 - Shells of another weapon are fired by a shell controller of our own for that weapon: its shell list
   (and shell sound data) are read from the weapon's .user files (loaded by putting prefabs of that
   weapon from the player catalog on standby), owned by the current weapon's shell owner, and rebuilt
@@ -613,6 +613,27 @@ end
 
 local preset_configs = { default = get_empty_preset_config() }
 
+-- Bank 520 keys carried weapon -1 (any weapon) before 520 counted as a weapon bank: the weapon is
+-- read from the entry's action class (app.Wp10Action.cBatonMarkingFront -> 10). Entries without
+-- one, or whose new key is taken, keep their key.
+local function convert_expansion_keys(motion_configs)
+    local converted = {}
+    for key, motion_config in pairs(motion_configs) do
+        local layer_id, motion_id = tostring(key):match("^%-1_(%d+)_520_(%d+)$")
+        local action = layer_id and type(motion_config) == "table" and motion_config.action
+        local weapon = type(action) == "string" and tonumber(action:match("^app%.Wp(%d+)"))
+        if weapon then
+            converted[key] = string.format("%d_%s_520_%s", weapon, layer_id, motion_id)
+        end
+    end
+    for old_key, new_key in pairs(converted) do
+        if motion_configs[new_key] == nil then
+            motion_configs[new_key] = motion_configs[old_key]
+            motion_configs[old_key] = nil
+        end
+    end
+end
+
 local function load_preset_configs()
     for _, file in ipairs(fs.glob(preset_folder .. ".*\\.json$")) do
         local preset_name = get_stem(file)
@@ -620,6 +641,7 @@ local function load_preset_configs()
         if type(preset_config) == "table" then
             preset_configs[preset_name] = preset_configs[preset_name] or get_empty_preset_config()
             merge_tables(preset_configs[preset_name], preset_config)
+            convert_expansion_keys(preset_configs[preset_name].motion_configs)
             if preset_configs[preset_name].deleted then
                 preset_configs[preset_name] = nil
             end
@@ -764,8 +786,12 @@ local function get_motion(layer_id) -- credits to lingsamuel
     }
 end
 
+-- banks every weapon loads its own motions into (520: the expansion's), so the same motion number is
+-- another move on another weapon: their keys carry the weapon type
+local WEAPON_BANKS = { [20] = true, [520] = true }
+
 local function motion_key(layer_id, bank_id, motion_id)
-    local weapon_code = bank_id == 20 and weapon_type() or -1
+    local weapon_code = WEAPON_BANKS[bank_id] and weapon_type() or -1
     return string.format("%d_%d_%d_%d", weapon_code, layer_id, bank_id, motion_id)
 end
 
