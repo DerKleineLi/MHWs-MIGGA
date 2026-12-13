@@ -9,8 +9,15 @@ How it works:
 - "What is going on" is tracked per thread: the hooked hunter actions and the kinsect action
   update record themselves while they run, and the recall request reads that record.
 - Kinsect action IDs are resolved by class name from the kinsect's action list.
+- Auto recall has a group of settings per extract state: no triple up, triple up, and the
+  expansion's triple up after the held charge attack, in which red drains
+  (get_ConsumeWaitTimerRed() > 0).
 - Item button recall works on the input commands the action table reads (helpers: command):
   the press that starts a recall is removed, so it neither uses an item nor sheathes.
+- No auto charge: about 0.5 s into hovering (cAirIdle) the expansion's kinsect charges the hunter
+  by itself (glow and sound; InsectChargeTimer jumps to 0.7) when the action's
+  _IsAutoHunterCharge is set. The mod clears that flag before each update of the local player's
+  kinsect hover. Charging by hand is not affected.
 --]]
 
 -- #helpers command, insect, lang
@@ -389,8 +396,10 @@ local texts = {
         colab_type = "When the kinsect joins colab attacks",
         auto_back_time = "Idle kinsect returns after (s)",
         auto_back_hint = "Default: 3.0; 200.0 = never returns by itself",
+        no_auto_charge = "Kinsect out does not charge by itself",
         is_tripple_up = "Auto recall with triple up",
         not_tripple_up = "Auto recall without triple up",
+        tripple_up_red_draining = "Auto recall with triple up while red drains",
         charged_attack = "Charged Attack",
         helicopter_start = "Rising Spiral Slash start",
         aim_attack_start = "Focus Strike start",
@@ -415,8 +424,10 @@ local texts = {
         colab_type = "猎虫共斗时机",
         auto_back_time = "猎虫待机多久后返回（秒）",
         auto_back_hint = "默认 3.0；设为 200.0 则不会自己返回",
+        no_auto_charge = "阻止猎虫在外自动蓄力",
         is_tripple_up = "有三灯时的自动召回",
         not_tripple_up = "无三灯时的自动召回",
+        tripple_up_red_draining = "三灯（红灯消耗中）时的自动召回",
         charged_attack = "蓄力攻击",
         helicopter_start = "升虫开始",
         aim_attack_start = "弱点攻击开始",
@@ -448,8 +459,10 @@ local config = {
     auto_back_time = 200.0,
     is_tripple_up = default_group(),
     not_tripple_up = default_group(),
+    tripple_up_red_draining = default_group(),
     item_button_recall = 1,
     colab_type = 1,
+    no_auto_charge = false,
     language = "auto",
 }
 
@@ -466,7 +479,7 @@ do
         if type(saved.auto_back_time) == "number" then
             config.auto_back_time = math.max(0, math.min(200, saved.auto_back_time))
         end
-        for _, group in ipairs({ "is_tripple_up", "not_tripple_up" }) do
+        for _, group in ipairs({ "is_tripple_up", "not_tripple_up", "tripple_up_red_draining" }) do
             if type(saved[group]) == "table" then
                 for _, attack_type in ipairs(attack_types) do
                     if valid_index(saved[group][attack_type], speed_types) then
@@ -475,11 +488,20 @@ do
                 end
             end
         end
+        -- configs from before the red draining group: that state counted as triple up
+        if type(saved.tripple_up_red_draining) ~= "table" then
+            for _, attack_type in ipairs(attack_types) do
+                config.tripple_up_red_draining[attack_type] = config.is_tripple_up[attack_type]
+            end
+        end
         if valid_index(saved.item_button_recall, recall_types) then
             config.item_button_recall = saved.item_button_recall
         end
         if valid_index(saved.colab_type, colab_types) then
             config.colab_type = saved.colab_type
+        end
+        if type(saved.no_auto_charge) == "boolean" then
+            config.no_auto_charge = saved.no_auto_charge
         end
         if saved.language == "auto" or texts[saved.language] then
             config.language = saved.language
@@ -668,7 +690,11 @@ function(args)
     if not situation then return end
 
     local handling = insect:get_field("_Wp10")
-    local group = (handling and handling:get_IsTrippleUp()) and config.is_tripple_up or config.not_tripple_up
+    local group = config.not_tripple_up
+    if handling and handling:get_IsTrippleUp() then
+        local red_draining = (handling:get_ConsumeWaitTimerRed() or 0) > 0
+        group = red_draining and config.tripple_up_red_draining or config.is_tripple_up
+    end
     local speed = speed_types[group[situation]]
 
     if speed == "Skip" then
@@ -801,6 +827,14 @@ local GROUP_ROWS = {
         "combo_attacks_end",
         "helicopter_end",
     },
+    tripple_up_red_draining = {
+        "charged_attack",
+        "aim_attack_start",
+        "aim_attack_end",
+        "wide_sweep",
+        "combo_attacks_end",
+        "helicopter_end",
+    },
     not_tripple_up = {
         "helicopter_start",
         "aim_attack_start",
@@ -820,6 +854,24 @@ local function draw_group(text, group)
         config[group][situation] = speed_index
     end
     imgui.tree_pop()
+end
+
+-- --- No auto charge ---
+
+-- the hover's auto charge (expansion): cleared before each update; base game versions lack the field
+local AIR_IDLE_TYPE = sdk.find_type_definition("app.Wp10InsectAction.cAirIdle")
+local auto_charge_field = AIR_IDLE_TYPE and AIR_IDLE_TYPE:get_field("_IsAutoHunterCharge")
+local air_idle_update = AIR_IDLE_TYPE and AIR_IDLE_TYPE:get_method("doUpdate")
+
+if auto_charge_field and air_idle_update then
+    sdk.hook(air_idle_update, function(args)
+        if not (config.enabled and config.no_auto_charge) then return end
+        local action = sdk.to_managed_object(args[2])
+        if not action or not is_master(action:get_Hunter()) then return end
+        if action:get_field("_IsAutoHunterCharge") then
+            action:set_field("_IsAutoHunterCharge", false)
+        end
+    end, nil)
 end
 
 re.on_draw_ui(function()
@@ -866,7 +918,13 @@ re.on_draw_ui(function()
     end
     imgui.text(text.auto_back_hint)
 
+    if auto_charge_field then
+        changed, config.no_auto_charge = imgui.checkbox(text.no_auto_charge .. "##KDCBnoautocharge",
+            config.no_auto_charge)
+    end
+
     draw_group(text, "is_tripple_up")
+    draw_group(text, "tripple_up_red_draining")
     draw_group(text, "not_tripple_up")
 
     imgui.tree_pop()
