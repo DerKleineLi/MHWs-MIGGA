@@ -6,11 +6,20 @@ How it works:
   current action may be cancelled into it (cancel part and pre-input part). The mod answers
   these questions for the local player (cancel helper): each option is a rule over the cancel
   flags, e.g. "Jump" opens the jump flag whenever a ground attack flag is open.
+- Rules that open flags early also open the follow-ups the game has announced (pre-input part
+  open, cancel part not yet: Rising Spiral Slash, the marking follow-ups...) with them, so the
+  table's order still decides as it does when the game opens them all. The enhanced Descending
+  Thrust landing opens the triangle attacks two frames before Rising Spiral Slash; opening only the
+  circle attacks with them let a kept circle press come out as Tornado Slash there.
 - Branches the current action's table never reaches are never asked about. For those the mod
   runs the game's own branch table: the jump table (air actions) after an air focus strike or
-  air marking, in place of the air dodge table and of the on-wall table, and the ground move
-  table from the focus strike and charge tables. The tables are the game's generated methods
-  (app.Wp10_Export.table_<guid>), listed below; a game update can rename them.
+  air marking and after the air dodge table, in place of the on-wall table, and the ground move
+  table after the focus strike and charge tables. An added table runs after the action's own one
+  and only when that took no branch, so the action's own branches keep their priority (run
+  before, the ground move table kept the ground focus strike's air dodge from ever being asked).
+  The on-wall table is the exception: the option asks for air actions instead of wall actions.
+  The tables are the game's generated methods (app.Wp10_Export.table_<guid>), listed below; a
+  game update can rename them.
 - An air focus strike that misses stays in its action: in the game's back jump its own flags
   decide; in another fall (IG Kinsect Slash's) the air flags count as open shortly after the strike
   motion ends. Once they are open a dodge press requests the air dodge (the strike's pass never
@@ -26,12 +35,15 @@ How it works:
   roll asks the glaive's cancel track (Wp10Cancel Dodge), and its pre-input follows the ground
   attacks' (from about frame 11); sheathed the roll is the common one and asks the common track
   (HunterCommonCancel Dodge), and a press anywhere in the roll waits for the delay.
-- Skips (kinsect catch, stand up, landing) replace an action request by another. So does Rising
-  Spiral Slash with focus mode: after the enhanced Descending Thrust a circle pressed before its
-  window is kept and comes out as the enhanced Wide Sweep when the window opens; that move picks
-  Rising Spiral Slash only if the circle press is on that very frame (with focus mode held), so a
-  kept press gives Tornado Slash. The mod swaps that Tornado Slash for Rising Spiral Slash when a
-  circle press during the landing was made with focus mode held.
+- Skips (kinsect catch, stand up, landing) replace an action request by another. With all three
+  extracts, a requested Wide Sweep is swapped for the enhanced Wide Sweep.
+- Full direct charge: triangle + circle starts the charged attack (cHoldAttack, cHoldAttackSuper)
+  with IsDirectChargeAttack set; its level (ChargeAttackLv) is the DirectChargeAttackEnableLv the
+  previous move left (idle 0, enhanced Rising Slash 1, enhanced Overhead Smash 2). Held to the end
+  the charge reaches ChargeLv 2. The air charged attack is the Descending Thrust (cBatonJDiveAttack)
+  the same way: held in the air ChargeLv 1 at 0.8 s and 2 at 1.3 s, started directly it takes the
+  level the jump or air move left (1). The mod sets the level to 2 as a direct charged attack
+  starts (the second half copies it).
 - Everything acts on the local player only. Time is counted in game frames (1 = 1/60 s).
 --]]
 
@@ -628,7 +640,7 @@ local OPTION_KEYS = {
     "dodge_imba",
     "jump",
     "ground_attacks",
-    "rising_spiral_on_focus",
+    "wide_sweep_on_triple",
     "air",
     "air_imba",
     "infinite_air_dodge",
@@ -640,6 +652,7 @@ local OPTION_KEYS = {
     "air_motion_on_wall",
     "always_recall_kinsect",
     "charge_on_red",
+    "full_direct_charge",
     "circle_on_release",
     "skip_kinsect_catch",
     "skip_stand_up",
@@ -665,7 +678,7 @@ local texts = {
         dodge_imba = "Dodge cancel at any time",
         jump = "Faster vault",
         ground_attacks = "Faster ground attack chains",
-        rising_spiral_on_focus = "After a Descending Thrust: Focus Mode + Strong Attack always gives Rising Spiral Slash",
+        wide_sweep_on_triple = "With all three extracts: Wide Sweep becomes the enhanced Wide Sweep",
         air = "Air",
         air_actions = "Faster air action chains",
         air_imba = "Cancel air actions at any time",
@@ -681,6 +694,7 @@ local texts = {
         always_recall_kinsect = "Recall the kinsect even when it is on the arm",
         charge = "Charge",
         charge_on_red = "Start charging when red is gained while holding the button",
+        full_direct_charge = "Charged attacks always fully charged",
         circle_on_release = "Circle attacks come out on release",
         fixed = "Fixed by the game (kept for older versions)",
         skip_kinsect_catch = "Skip the kinsect catch (fixed in TU1)",
@@ -700,7 +714,7 @@ local texts = {
         dodge_imba = "任意时机翻滚取消",
         jump = "更快起跳",
         ground_attacks = "地面攻击更快衔接",
-        rising_spiral_on_focus = "下戳后：集中+重攻击必出升虫",
+        wide_sweep_on_triple = "三灯时横扫斩改为强化横扫斩",
         air = "空中",
         air_actions = "空中动作更快衔接",
         air_imba = "任意取消空中动作",
@@ -716,6 +730,7 @@ local texts = {
         always_recall_kinsect = "已收虫的状态下也可收虫",
         charge = "蓄力",
         charge_on_red = "按住蓄力键时获得红灯也能开始蓄力",
+        full_direct_charge = "蓄力攻击永远满蓄",
         circle_on_release = "圆圈改为松开时出招",
         fixed = "游戏已修复（为旧版本保留）",
         skip_kinsect_catch = "跳过收虫时接住猎虫的动作（已在 TU1 修复）",
@@ -733,7 +748,7 @@ local config = {
     dodge_imba = false,
     jump = true,
     ground_attacks = true,
-    rising_spiral_on_focus = true,
+    wide_sweep_on_triple = true,
     air = true,
     air_imba = false,
     easier_stabbing_on_wall = false,
@@ -745,6 +760,7 @@ local config = {
     air_motion_on_wall = false,
     always_recall_kinsect = true,
     charge_on_red = true,
+    full_direct_charge = false,
     circle_on_release = true,
     skip_kinsect_catch = true,
     skip_stand_up = false,
@@ -837,10 +853,8 @@ local IDLE = WP10_ACTION .. "cIdle"
 local STAND_UP_TO_MOVE = WP10_ACTION .. "cDownFaceDownToMove"
 local STAND_UP = WP10_ACTION .. "cDownFaceDownStandUp"
 local INSECT_CATCH = "app.Wp10SubAction.cInsectCatchGesture"
-local ENHANCED_DIVE_LANDING = WP10_ACTION .. "cBatonJDiveAttackLandSuper"
-local TORNADO_SLASH = WP10_ACTION .. "cBatonSpinSlashSuper"
-local RISING_SPIRAL_SLASH = WP10_ACTION .. "cBatonUpSlashSuper"
-local FOCUS_BUTTON = 18 -- button index of focus mode (L2) in the input commands
+local WIDE_SWEEP = WP10_ACTION .. "cBatonSSlash"
+local ENHANCED_WIDE_SWEEP = WP10_ACTION .. "cBatonSSlashSuper"
 
 -- frames after the start of the action before every flag opens (air marking option)
 local AIR_MARKING_FRAMES = 42
@@ -933,6 +947,25 @@ local function any_open(flags, pre)
     return false
 end
 
+-- Follow-ups an action may offer later than its plain attacks. When a rule opens flags early, the
+-- follow-ups the game has announced (pre-input part open) open with them: the table then decides
+-- in its own order, as when the game opens them all, instead of a plain branch taking the press
+-- first (after the enhanced Descending Thrust: Rising Spiral Slash two frames after the attacks).
+local FOLLOW_UP_SET = {}
+for _, name in ipairs({ "BATON_UP_SLASH_SUPER", "BATON_SPIN_SLASH_SUPER_SECOND", "BATON_J_HOLD_ATTACK",
+    "FINAL_ATTACK", "BATON_MARKING_SECOND", "BATON_MARKING_LEFT", "BATON_MARKING_RIGHT",
+    "BATON_MARKING_BACK" }) do
+    if CANCEL_FLAGS[name] then
+        FOLLOW_UP_SET[CANCEL_FLAGS[name]] = true
+    end
+end
+
+-- the rules open attack flags early now: on the ground or in the air
+local function opening_early()
+    if in_air then return config.air and any_open(AIR, false) end
+    return config.ground_attacks and any_open(GROUND, false)
+end
+
 -- the next roll in a roll: open once the delay has passed (the game opens it only near the end
 -- of the roll). The pre-input part also opens with the game's own pre-input window: an early
 -- press waits for the delay.
@@ -957,6 +990,8 @@ local function flag_rule(flag, pre)
         answer = any_open(GROUND, pre)
     elseif config.ground_attacks and flag == CANCEL_FLAGS.CHARGE then
         answer = H.cancel_open(flag, pre) or any_open(GROUND, pre)
+    elseif FOLLOW_UP_SET[flag] and not pre and H.cancel_open(flag, true) and opening_early() then
+        answer = true
     end
 
     if strike_missed and (flag == CANCEL_FLAGS.AIR_DODGE or flag == CANCEL_FLAGS.AIR_ATTACK
@@ -1084,6 +1119,34 @@ local function fix_held_charge()
     end
 end
 
+-- Full direct charge: a direct charged attack (triangle + circle, or the Descending Thrust without a
+-- held charge) starts at the full level
+local FULL_CHARGE_LEVEL = 2 -- ChargeLv a held charge reaches
+for _, name in ipairs({ "cHoldAttack", "cHoldAttackSuper", "cBatonJDiveAttack" }) do
+    local hold_attack_type = sdk.find_type_definition(WP10_ACTION .. name)
+    local enter = hold_attack_type and hold_attack_type:get_method("doEnter()")
+    if enter then
+        sdk.hook(enter, function(args)
+            if not (active and config.full_direct_charge) then return end
+            local this = sdk.to_managed_object(args[2])
+            local character = this and this:get_Chara()
+            if character and hunter and character:get_address() == hunter:get_address() then
+                thread.get_hook_storage().weapon = hunter:get_WeaponHandling()
+            end
+        end, function(retval)
+            local storage = thread.get_hook_storage()
+            local weapon = storage and storage.weapon
+            if not weapon then return retval end
+            storage.weapon = nil
+            local level = weapon:get_field("ChargeAttackLv")
+            if weapon:get_field("IsDirectChargeAttack") and type(level) == "number" and level < FULL_CHARGE_LEVEL then
+                weapon:set_field("ChargeAttackLv", FULL_CHARGE_LEVEL)
+            end
+            return retval
+        end)
+    end
+end
+
 -- Unlimited air focus strikes / enemy steps: the actions raise the glaive's counts themselves
 -- (addAirAimAttackCount is not called), so a count is set back below its limit
 local AIR_FOCUS_STRIKE_LIMIT = 3
@@ -1162,29 +1225,6 @@ local function circle_press_commands()
     end
     return commands
 end
-
--- Rising Spiral Slash with focus mode (see the action requests): whether a circle press during the
--- enhanced Descending Thrust landing was made with focus mode held. Read here, before circle on
--- release holds the press back until the button is let go.
-local circle_with_focus = false
-
-local function focus_held()
-    for _, command in ipairs(H.find_commands("1Keep", FOCUS_BUTTON)) do
-        if H.command("keep", command) then return true end
-    end
-    return false
-end
-
-H.on_commands(function()
-    if not (active and config.rising_spiral_on_focus) then return end
-    if not H.is_action(ENHANCED_DIVE_LANDING) or not focus_held() then return end
-    for _, command in ipairs(circle_press_commands()) do
-        if H.command("normal", command) then
-            circle_with_focus = true
-            return
-        end
-    end
-end)
 
 local delayed_press = nil -- command -> { normal = bool, cancel = bool } of the press waiting for the release
 H.on_commands(function()
@@ -1337,7 +1377,7 @@ end
 mark_pass("charge", "charge")
 mark_pass("wall_climb", "wall_climb")
 
--- run the jump table instead of another table
+-- run the jump table instead of another table (on walls: air actions instead of wall actions)
 local function replace_by_jump(key, wanted)
     local method = table_method(key)
     if not method then return end
@@ -1356,9 +1396,6 @@ local function replace_by_jump(key, wanted)
         return sdk.to_ptr(replaced.branch_taken and 1 or 0)
     end)
 end
-replace_by_jump("air_dodge", function()
-    return config.infinite_air_dodge or config.air_imba
-end)
 replace_by_jump("on_wall", function()
     return config.air_motion_on_wall
 end)
@@ -1382,17 +1419,39 @@ if ground_move_method then
         return retval
     end)
 end
-for _, key in ipairs({ "charge_ground", "focus_strike_ground" }) do
+
+-- run another table after a table, in the same pass, when that one took no branch: the action's own
+-- branches keep their priority (the focus strike's air dodge, the air dodge's own follow-ups)
+local function run_after(key, added_key, wanted)
     local method = table_method(key)
-    if method then
-        sdk.hook(method, function(args)
-            if not config.ground_attacks or not is_local_work(args[3]) then return end
-            local this = sdk.to_managed_object(args[2])
-            pcall(this.call, this, TABLES.ground_move .. TABLE_PARAMETERS,
-                sdk.to_managed_object(args[3]), sdk.to_managed_object(args[4]))
-        end)
-    end
+    if not method then return end
+    sdk.hook(method, function(args)
+        if not wanted() or not is_local_work(args[3]) then return end
+        thread.get_hook_storage().tables = {
+            this = sdk.to_managed_object(args[2]),
+            command = sdk.to_managed_object(args[3]),
+            operator = sdk.to_managed_object(args[4]),
+        }
+    end, function(retval)
+        local storage = thread.get_hook_storage()
+        local tables = storage and storage.tables
+        if not tables then return retval end
+        storage.tables = nil
+        if (sdk.to_int64(retval) & 1) == 1 then return retval end
+        local ok, branch_taken = pcall(tables.this.call, tables.this,
+            TABLES[added_key] .. TABLE_PARAMETERS, tables.command, tables.operator)
+        if ok and branch_taken == true then return sdk.to_ptr(1) end
+        return retval
+    end)
 end
+local function ground_attacks_on()
+    return config.ground_attacks
+end
+run_after("charge_ground", "ground_move", ground_attacks_on)
+run_after("focus_strike_ground", "ground_move", ground_attacks_on)
+run_after("air_dodge", "jump", function()
+    return config.infinite_air_dodge or config.air_imba
+end)
 
 -- Always Recall Kinsect: the "kinsect idle" check (0 = recall allowed) sees the kinsect as not on
 -- the arm. During the catch gesture it answers 1 whatever the arm flag says: answer 0 there.
@@ -1433,10 +1492,6 @@ function(args)
         return
     end
 
-    if name == ENHANCED_DIVE_LANDING then
-        circle_with_focus = false
-    end
-
     if skip_next_landing then
         skip_next_landing = false
         if name == LANDING then return sdk.PreHookResult.SKIP_ORIGINAL end
@@ -1452,9 +1507,11 @@ function(args)
     if config.skip_land_up and name == LANDING_TO_MOVE then
         replacement = MOVE
     end
-    if config.rising_spiral_on_focus and name == TORNADO_SLASH and H.is_action(ENHANCED_DIVE_LANDING)
-        and circle_with_focus then
-        replacement = RISING_SPIRAL_SLASH
+    if config.wide_sweep_on_triple and name == WIDE_SWEEP then
+        local weapon = hunter:get_WeaponHandling()
+        if weapon and weapon:get_IsTrippleUp() then
+            replacement = ENHANCED_WIDE_SWEEP
+        end
     end
     if replacement then
         replacing = true
@@ -1512,7 +1569,7 @@ re.on_draw_ui(function()
     end
     checkbox(text, "jump")
     checkbox(text, "ground_attacks")
-    checkbox(text, "rising_spiral_on_focus")
+    checkbox(text, "wide_sweep_on_triple")
 
     imgui.text(text.air)
     local _
@@ -1525,6 +1582,7 @@ re.on_draw_ui(function()
     checkbox(text, "air_motion_after_air_marking")
 
     imgui.text(text.charge)
+    checkbox(text, "full_direct_charge")
     checkbox(text, "charge_on_red")
     checkbox(text, "circle_on_release")
 
